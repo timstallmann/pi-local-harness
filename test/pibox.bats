@@ -67,18 +67,85 @@ C
   has -w "$T/proj"
 }
 
-@test "project mode off in \$HOME, /, and agent dir" {
+@test "project mode off in \$HOME (quietly), / and agent dir (with note)" {
   pibox
   has -w /shared
   lacks "$HOME:$HOME:rw"
+  [[ "$output" != *"not mounting"* ]]
   cd /
   pibox
   has -w /shared
   lacks "/:/:rw"
+  [[ "$output" == *"not mounting / (protected); working in /shared"* ]]
   mkdir -p "$HOME/.pibox/agent/sessions" && cd "$HOME/.pibox/agent/sessions"
   pibox
   has -w /shared
   lacks "sessions:"
+}
+
+# protected DIR: run pibox in DIR; expect no mount, -w /shared and the note.
+protected() {
+  mkdir -p "$1" && cd "$1"
+  pibox
+  [ "$status" -eq 0 ]
+  has -w /shared
+  ! args | grep -qxF -- "$1:$1:rw"
+  [[ "$output" == *"not mounting $1 (protected)"* ]]
+}
+
+@test "protected cwd: ancestor of HOME, ~/.ssh, ~/.config/x, ~/Library/x" {
+  protected "$T"
+  protected "$HOME/.ssh"
+  protected "$HOME/.config/x"
+  protected "$HOME/Library/x"
+  protected "$HOME/Library"
+}
+
+@test "protected cwd: agent dir configured outside HOME" {
+  printf 'PIBOX_AGENT_DIR=%q\n' "$T/agents/pi" > "$PIBOX_CONFIG"
+  protected "$T/agents/pi"
+  protected "$T/agents/pi/sessions"
+}
+
+@test "protected cwd compared case-insensitively" {
+  export HOME="$T/X/Home"
+  mkdir -p "$HOME"
+  protected "$T/x"
+  protected "$T/X/home/.SSH"
+  protected "$T/X/HOME/library/y"
+}
+
+@test "not protected: dirs merely sharing a prefix" {
+  mkdir -p "$HOME/Libraryx" "$HOME/proj" && cd "$HOME/Libraryx"
+  pibox
+  has -w "$HOME/Libraryx"
+  cd "$HOME/proj"
+  pibox
+  has --mount-dir "$HOME/proj:$HOME/proj:rw"
+  [[ "$output" != *"not mounting"* ]]
+}
+
+@test "cwd with , : or ; falls back to /shared with a warning" {
+  for d in "$T/a:b" "$T/a,b" "$T/a;b"; do
+    mkdir -p "$d" && cd "$d"
+    pibox
+    [ "$status" -eq 0 ]
+    has -w /shared
+    lacks "$d"
+    [[ "$output" == *"not mounting $d (contains , : or ;)"* ]]
+  done
+}
+
+@test "agent dir, workspace, memory or extra mount with , : or ; dies" {
+  mkdir -p "$T/x:y"
+  for line in "PIBOX_AGENT_DIR=$T/a:b" "PIBOX_WORKSPACE=$T/a,b" "PIBOX_MEMORY_DIR=$T/a\;b" \
+              "PIBOX_MOUNTS=($T/x:y)"; do
+    echo "$line" > "$PIBOX_CONFIG"
+    pibox
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"must not contain"* ]]
+    [ ! -e "$FAKE_MSB_LOG" ]
+  done
 }
 
 @test "--no-project forces project mode off" {
@@ -124,29 +191,65 @@ C
   [ "$(netrule)" = "allow@dns,allow@public" ]
 }
 
-@test "orca: vars, hook port in net rule, endpoint dir ro" {
+@test "orca: vars, hook port in net rule, endpoint never forwarded or mounted" {
   mkdir -p "$T/orca"
   export ORCA_AGENT_HOOK_PORT=4567 ORCA_AGENT_HOOK_TOKEN=tok ORCA_AGENT_HOOK_FUTURE=x \
     ORCA_AGENT_HOOK_ENDPOINT="$T/orca/endpoint.json" ORCA_PANE_KEY=p ORCA_PI_PREFILL=hi
   pibox
   for v in ORCA_AGENT_HOOK_PORT ORCA_AGENT_HOOK_TOKEN ORCA_AGENT_HOOK_FUTURE \
-           ORCA_AGENT_HOOK_ENDPOINT ORCA_PANE_KEY ORCA_PI_PREFILL; do has -e "$v"; done
+           ORCA_PANE_KEY ORCA_PI_PREFILL; do has -e "$v"; done
+  lacks ORCA_AGENT_HOOK_ENDPOINT
+  lacks "$T/orca"
   lacks ORCA_TAB_ID
   lacks tok
   [ "$(netrule)" = "allow@host:tcp:1234,allow@host:tcp:4567,allow@dns,allow@public" ]
-  has --mount-dir "$T/orca:$T/orca:ro"
 }
 
-@test "orca: no endpoint mount if its dir is missing; no hook vars without port" {
-  export ORCA_AGENT_HOOK_PORT=4567 ORCA_AGENT_HOOK_ENDPOINT="$T/nope/endpoint.json"
-  pibox
-  lacks "$T/nope"
-  unset ORCA_AGENT_HOOK_PORT
+@test "orca: no hook vars without port" {
   export ORCA_AGENT_HOOK_TOKEN=tok ORCA_PANE_KEY=p
   pibox
   has -e ORCA_PANE_KEY
   lacks ORCA_AGENT_HOOK
   [ "$(netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
+}
+
+@test "orca: PIBOX_ORCA_HOOKS=0 keeps pane vars, drops hook vars and port" {
+  export ORCA_AGENT_HOOK_PORT=4567 ORCA_AGENT_HOOK_TOKEN=tok ORCA_PANE_KEY=p
+  echo 'PIBOX_ORCA_HOOKS=0' > "$PIBOX_CONFIG"
+  pibox
+  [ "$status" -eq 0 ]
+  has -e ORCA_PANE_KEY
+  lacks ORCA_AGENT_HOOK
+  [ "$(netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
+}
+
+@test "orca: invalid hook port warns and skips hooks" {
+  export ORCA_AGENT_HOOK_TOKEN=tok ORCA_PANE_KEY=p
+  for bad in abc 0 70000 "1 2" 123456; do
+    ORCA_AGENT_HOOK_PORT=$bad pibox
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"invalid ORCA_AGENT_HOOK_PORT"* ]]
+    has -e ORCA_PANE_KEY
+    lacks ORCA_AGENT_HOOK
+    [ "$(netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
+  done
+}
+
+@test "invalid host port dies without running msb" {
+  for bad in abc 0 65536 "" -1; do
+    printf 'PIBOX_HOST_PORTS=(1234 %q)\n' "$bad" > "$PIBOX_CONFIG"
+    pibox
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"invalid port"* ]]
+    [ ! -e "$FAKE_MSB_LOG" ]
+  done
+}
+
+@test "non-exported config vars are not forwarded" {
+  printf 'MY_TOKEN=x\nPIBOX_ENV=(MY_TOKEN EXPORTED_ONE)\n' > "$PIBOX_CONFIG"
+  EXPORTED_ONE=y pibox
+  has -e EXPORTED_ONE
+  lacks MY_TOKEN
 }
 
 @test "extra mounts: ro default, :rw honoured, ~ expanded" {

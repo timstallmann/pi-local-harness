@@ -152,7 +152,8 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
 - `shellcheck pibox image/pibox-entry test/integration.sh`
 - `bats test/` — fake `msb` on PATH (or `--dry-run`) asserts the constructed
   args: mounts, same-path agent dir, project mode on/off, env forwarding
-  only for set vars, Orca vars + port + endpoint mount, net-rule always has
+  only for exported vars, Orca vars + port (no endpoint), protected cwds,
+  bad ports and path characters, net-rule always has
   `allow@dns,allow@public`, extra mounts ro default, `init` doesn't clobber.
 - `test/integration.sh` — builds the image for the native arch with Docker,
   starts a tiny stub OpenAI-compatible server (python) on the docker host,

@@ -28,6 +28,8 @@ pass() { echo "PASS: $*"; }
 
 command -v docker >/dev/null || fail "docker not found"
 command -v python3 >/dev/null || fail "python3 not found"
+# GNU timeout if available (not on stock macOS), else run directly.
+tmo() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pibox-itest.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
@@ -159,7 +161,7 @@ grep -q "host.microsandbox.internal:$LLM_PORT/v1" "$AGENT/models.json" \
   || fail "could not retarget models.json baseUrl"
 
 set +e
-OUT="$(timeout 180 docker run --rm \
+OUT="$(tmo 180 docker run --rm \
   --add-host host.microsandbox.internal:host-gateway \
   -v "$AGENT:$AGENT" -e PI_CODING_AGENT_DIR="$AGENT" -e PI_OFFLINE=1 \
   "$IMAGE" -p "say hi" --model "lmstudio/$MODEL_ID" </dev/null 2>"$WORK/pi.err")"
@@ -226,7 +228,7 @@ SH
 chmod +x "$WORK/fakebin/pi"
 
 set +e
-HOOK_OUT="$(timeout 60 docker run --rm \
+HOOK_OUT="$(tmo 60 docker run --rm \
   --add-host host.microsandbox.internal:host-gateway \
   -v "$WORK/fakebin:/opt/fakebin:ro" -e PATH="/opt/fakebin:$CONTAINER_PATH" \
   -e ORCA_AGENT_HOOK_PORT="$HOOK_PORT" "$IMAGE" 2>&1)"
@@ -238,7 +240,7 @@ grep -q '"path": "/hook/pi"' "$WORK/hook.log" || fail "hook stub saw no /hook/pi
 pass "socat relay: guest 127.0.0.1:$HOOK_PORT reaches host hook server"
 
 # Without the port set, no relay runs and pi still starts.
-VER="$(timeout 60 docker run --rm "$IMAGE" --version 2>&1)" \
+VER="$(tmo 60 docker run --rm "$IMAGE" --version 2>&1)" \
   || fail "pi --version without ORCA_AGENT_HOOK_PORT failed: $VER"
 pass "pibox-entry without hook port: pi --version -> $VER"
 

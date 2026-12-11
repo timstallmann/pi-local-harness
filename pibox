@@ -2,6 +2,7 @@
 # pibox: run the pi coding agent in a fresh microsandbox (msb) microVM.
 # See docs/spec.md. Must stay bash 3.2 compatible (macOS) and shellcheck-clean.
 set -euo pipefail
+unset CDPATH
 
 usage() {
   cat <<'EOF'
@@ -31,6 +32,11 @@ die() { echo "pibox: $*" >&2; exit 1; }
 expand() { case $1 in \~|\~/*) printf '%s\n' "$HOME${1#"~"}" ;; *) printf '%s\n' "$1" ;; esac; }
 # Physical path of an existing dir, else the input unchanged.
 real() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+lc() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+# msb splits mount specs on , : and ; so paths must not contain them.
+badpath() { case $1 in *[,:\;]*) return 0 ;; *) return 1 ;; esac; }
+port_ok() { case $1 in ''|*[!0-9]*) return 1 ;; esac; [ ${#1} -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+exported() { printenv "$1" >/dev/null 2>&1; }
 
 # Repo dir from this script's real location (portable symlink walk, no readlink -f).
 src=${BASH_SOURCE[0]}
@@ -52,6 +58,7 @@ PIBOX_HOST_PORTS=(1234)
 PIBOX_CPUS=4
 PIBOX_RAM=4G
 PIBOX_MSB_ARGS=()
+PIBOX_ORCA_HOOKS=1
 CONFIG=$(expand "${PIBOX_CONFIG:-$HOME/.config/pibox/config}")
 # shellcheck source=/dev/null
 if [ -f "$CONFIG" ]; then . "$CONFIG"; fi
@@ -60,6 +67,10 @@ WS=$(expand "$PIBOX_WORKSPACE")
 MEM=$(expand "$PIBOX_MEMORY_DIR")
 for d in "$AGENT" "$WS" "$MEM"; do
   case $d in /*) ;; *) die "path must be absolute: $d" ;; esac
+  if badpath "$d"; then die "path must not contain , : or ; (msb cannot mount it): $d"; fi
+done
+for p in ${PIBOX_HOST_PORTS[@]+"${PIBOX_HOST_PORTS[@]}"}; do
+  port_ok "$p" || die "PIBOX_HOST_PORTS: invalid port: $p"
 done
 
 DRY=${PIBOX_DRY_RUN:-0} PROJECT=1
@@ -135,40 +146,52 @@ for m in ${PIBOX_MOUNTS[@]+"${PIBOX_MOUNTS[@]}"}; do
   case $m in *:ro|*:rw) p=${m%:*} mode=${m##*:} ;; esac
   p=$(expand "$p")
   [ -d "$p" ] || die "extra mount not found: $p"
+  if badpath "$p"; then die "extra mount must not contain , : or ; (msb cannot mount it): $p"; fi
   a+=(--mount-dir "$p:/mnt/$(basename "$p"):$mode")
 done
 
-# Orca hook endpoint dir: read-only at the same path.
-if [ -n "${ORCA_AGENT_HOOK_PORT:-}" ] && [ -n "${ORCA_AGENT_HOOK_ENDPOINT:-}" ]; then
-  d=$(dirname "$ORCA_AGENT_HOOK_ENDPOINT")
-  if [ -d "$d" ]; then a+=(--mount-dir "$d:$d:ro"); fi
-fi
-
-# Project mode: mount $PWD at the same path unless it is $HOME, /, or in the agent dir.
+# Project mode: mount $PWD at the same path, except in the workspace (no
+# duplicate mount) and in protected dirs: /, $HOME or its ancestors, ~/Library,
+# ~/.* and the agent dir. Compared lowercased (APFS is usually case-insensitive).
 here=$(real "$PWD") ws=$(real "$WS")
-case "$here/" in
-  "$ws/"*) a+=(-w "/shared${here#"$ws"}") ;;   # in the workspace: no duplicate mount
-  "$(real "$HOME")/"|//|"$(real "$AGENT")/"*) a+=(-w /shared) ;;
-  *) if [ "$PROJECT" = 1 ]; then a+=(--mount-dir "$PWD:$PWD:rw" -w "$PWD"); else a+=(-w /shared); fi ;;
+h=$(lc "${here%/}/") H=$(lc "$(real "$HOME")/") ag=$(lc "$(real "$AGENT")/")
+case "$here/" in "$ws/"*) PROJECT=ws ;; esac
+case $h in "$H") [ "$PROJECT" = ws ] || PROJECT=0 ;; esac
+if [ "$PROJECT" = 1 ]; then
+  case $H in "$h"*) PROJECT=protected ;; esac
+  case $h in "$H"library/*|"$H".*|"$ag"*) PROJECT=protected ;; esac
+  if [ "$PROJECT" = protected ]; then echo "pibox: not mounting $PWD (protected); working in /shared" >&2
+  elif badpath "$PWD$here"; then echo "pibox: not mounting $PWD (contains , : or ;); working in /shared" >&2; PROJECT=0; fi
+fi
+case $PROJECT in
+  ws) a+=(-w "/shared${here#"$ws"}") ;;
+  1) a+=(--mount-dir "$PWD:$PWD:rw" -w "$PWD") ;;
+  *) a+=(-w /shared) ;;
 esac
 
 a+=(-e "PI_CODING_AGENT_DIR=$AGENT" -e "TERM=${TERM:-xterm-256color}")
-if [ -n "${COLORTERM+x}" ]; then a+=(-e COLORTERM); fi
-for n in ${PIBOX_ENV[@]+"${PIBOX_ENV[@]}"}; do
-  if [ -n "${!n+x}" ]; then a+=(-e "$n"); fi
+for n in COLORTERM ${PIBOX_ENV[@]+"${PIBOX_ENV[@]}"}; do
+  if exported "$n"; then a+=(-e "$n"); fi
 done
 
-# Orca: pane vars whenever set (title status needs only ORCA_PANE_KEY);
-# hook vars and the hook port only when ORCA_AGENT_HOOK_PORT is set.
+# Orca: pane vars whenever exported (title status needs only ORCA_PANE_KEY);
+# hook vars and the hook port only with a valid ORCA_AGENT_HOOK_PORT and
+# PIBOX_ORCA_HOOKS=1. ORCA_AGENT_HOOK_ENDPOINT is never forwarded: without it
+# Orca's extension uses the env port, and its dir holds other panes' data.
 ports=(${PIBOX_HOST_PORTS[@]+"${PIBOX_HOST_PORTS[@]}"})
 orca=(ORCA_PANE_KEY ORCA_TAB_ID ORCA_WORKTREE_ID ORCA_AGENT_LAUNCH_TOKEN ORCA_PI_PREFILL ORCA_PI_SOURCE_AGENT_DIR)
-if [ -n "${ORCA_AGENT_HOOK_PORT:-}" ]; then
-  # shellcheck disable=SC2207 # env var names contain no whitespace
-  orca+=($(compgen -e | grep '^ORCA_AGENT_HOOK_' || true))
-  ports+=("$ORCA_AGENT_HOOK_PORT")
+hp=${ORCA_AGENT_HOOK_PORT:-}
+if [ -n "$hp" ] && [ "$PIBOX_ORCA_HOOKS" = 1 ]; then
+  if port_ok "$hp"; then
+    # shellcheck disable=SC2207 # env var names contain no whitespace
+    orca+=($(compgen -e | grep '^ORCA_AGENT_HOOK_' | grep -vx ORCA_AGENT_HOOK_ENDPOINT || true))
+    ports+=("$hp")
+  else
+    echo "pibox: invalid ORCA_AGENT_HOOK_PORT '$hp'; Orca hooks disabled" >&2
+  fi
 fi
 for n in "${orca[@]}"; do
-  if [ -n "${!n+x}" ]; then a+=(-e "$n"); fi
+  if exported "$n"; then a+=(-e "$n"); fi
 done
 rule=""
 for p in ${ports[@]+"${ports[@]}"}; do rule="${rule}allow@host:tcp:$p,"; done

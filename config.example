@@ -19,7 +19,7 @@ PIBOX_MEMORY_DIR="$HOME/agent-memory"
 # PIBOX_MOUNTS=("$HOME/Documents/reference" "$HOME/src/scratch:rw")
 PIBOX_MOUNTS=()
 
-# Host env vars passed into the sandbox by name, only if set on the host.
+# Host env vars passed into the sandbox by name, only if exported on the host.
 # ANTHROPIC_OAUTH_TOKEN: a `claude setup-token` token, as an alternative to
 # `pibox auth login anthropic --no-browser` (which stores OAuth in the agent dir).
 PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
@@ -27,6 +27,11 @@ PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API
 # Host 127.0.0.1 ports the guest may reach as host.microsandbox.internal:PORT
 # (1234 = LM Studio). Everything else on the host/LAN stays blocked.
 PIBOX_HOST_PORTS=(1234)
+
+# Orca terminal panes: 1 = forward ORCA_AGENT_HOOK_* (except the endpoint
+# file path) and allow the hook port for live status; 0 = title-based status
+# only (ORCA_PANE_KEY etc. are still forwarded).
+PIBOX_ORCA_HOOKS=1
 
 # Sandbox resources.
 PIBOX_CPUS=4
