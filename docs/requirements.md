@@ -40,9 +40,10 @@ GitHub coding projects, research, interior-design support, etc.
 9. **Project mode: TBD.** Possibly both: mount a host project dir read-write,
    or work on an isolated copy and return changes via git. Many sessions have
    no project at all.
-10. **Agent harness: Pi** (`@mariozechner/pi-coding-agent`).
-11. **Model providers:** local LLMs via LM Studio (OpenAI-compatible) and
-    hosted providers.
+10. **Agent harness: Pi** (`@earendil-works/pi-coding-agent`; formerly `@mariozechner/pi-coding-agent`).
+11. **Model providers:** a mix: local LLMs via LM Studio (OpenAI-compatible),
+    Claude via subscription sign-in (OAuth; user accepts the terms risk), and
+    other hosted providers.
 12. **Shared instructions** across all agents/sessions.
 13. **UI:** compatible with Orca.dev, or a recommended similar UI.
 

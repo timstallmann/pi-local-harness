@@ -37,11 +37,17 @@ pi inside the VM loads them, and session file paths match on both sides.
 
 ## Env vars pibox forwards when present
 
-`ORCA_AGENT_HOOK_*` (PORT, TOKEN, ENV, VERSION, TRANSPORT, ENDPOINT, …),
+`ORCA_AGENT_HOOK_*` (PORT, TOKEN, ENV, VERSION, TRANSPORT, …),
 `ORCA_PANE_KEY`, `ORCA_TAB_ID`, `ORCA_WORKTREE_ID`, `ORCA_AGENT_LAUNCH_TOKEN`,
 `ORCA_PI_PREFILL`, `ORCA_PI_SOURCE_AGENT_DIR`.
-`ORCA_AGENT_HOOK_ENDPOINT` names a file Orca rewrites on restart; its
-directory is mounted read-only at the same path.
+
+Not forwarded: `ORCA_AGENT_HOOK_ENDPOINT`. It names a file in Orca's
+`agent-hooks/` folder, which also holds every pane's prompts and replies, so
+it stays off the VM. Without it, the extension uses the env vars.
+
+Set `PIBOX_ORCA_HOOKS=0` in the pibox config to turn off detailed status. The
+hook token can post events for any Orca pane, so a misbehaving agent could
+fake status lights. Title-based status keeps working.
 
 ## Known limits
 

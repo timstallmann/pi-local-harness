@@ -95,8 +95,10 @@ pibox
 ```
 
 Starts Pi in a new VM. Started from a project folder, pibox shares that folder
-with the VM and Pi works in it. Started from your home folder (or with
-`--no-project`), Pi works in `/shared`. The VM is deleted when Pi exits;
+with the VM and Pi works in it. Otherwise Pi works in `/shared`: from your
+home folder, with `--no-project`, and from protected folders that are never
+shared (anything containing your home folder, `~/Library`, and dot-folders
+like `~/.ssh`). The VM is deleted when Pi exits;
 anything outside the shared folders goes with it.
 
 - Arguments go to Pi, e.g. `pibox --model lmstudio/qwen3` or `pibox -p "summarise /shared/notes.md"`.
@@ -124,7 +126,9 @@ In [Orca](https://github.com/stablyai/orca) → Settings → Agents → Pi:
 Orca installs its Pi extensions into that folder, which every VM shares.
 Status reaches Orca through a relay inside the VM that forwards Orca's hook
 port, which pibox opens just for that session. If you restart Orca, restart
-open Pi panes too: the hook port changes. Orca's structured-chat mode is not
+open Pi panes too: the hook port changes. To turn detailed status off, set
+`PIBOX_ORCA_HOOKS=0` in your pibox config. Orca then shows only the basic
+status it reads from Pi's terminal title. Orca's structured-chat mode is not
 supported yet. Details: [docs/orca.md](docs/orca.md).
 
 ## Security model
@@ -133,10 +137,15 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
   installing packages and running code from the internet.
 - **What Pi can change on your Mac:** the shared folders. That includes the
   project folder, read-write, so use git. It also includes the Pi config
-  folder, which holds sign-in tokens and `AGENTS.md`.
+  folder, which holds sign-in tokens, `AGENTS.md`, settings and Orca's
+  add-ons. A compromised session could change these, and the change would
+  carry into later sessions. Pi needs this folder writable to save sessions
+  and refresh sign-ins. Don't run Pi directly on your Mac with this folder.
 - **API keys you pass in** are visible inside the VM.
 - **Network:** everything on your Mac is blocked except LM Studio's port, plus
   Orca's hook port when started from Orca. Your local network is blocked too.
+- **Orca's status token** goes into the VM, and it can post status for any
+  Orca pane. Set `PIBOX_ORCA_HOOKS=0` if you'd rather not hand it over.
 
 ## Known limits
 

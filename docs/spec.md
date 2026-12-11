@@ -52,6 +52,9 @@ Config path overridable with `PIBOX_CONFIG`. Missing config → built-in default
   then `docker save $PIBOX_IMAGE | msb load` (also allow `container` instead
   of docker if docker is missing: `container build` + `container image save`
   + `msb load --input`).
+- `pibox models` — query LM Studio on the host (`PIBOX_LMSTUDIO_URL`, default
+  `http://127.0.0.1:1234`) and replace the `lmstudio` model list in the agent
+  dir's `models.json`, keeping per-model settings; skips embedding models.
 - `--dry-run` as the first arg (or `PIBOX_DRY_RUN=1`): print the `msb run`
   command (one arg per line, shell-quoted) instead of executing it.
 
@@ -78,10 +81,14 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
 - The agent dir is mounted at the **same absolute path** and
   `PI_CODING_AGENT_DIR` points there, so session file paths are valid on the
   host too (needed by Orca resume/history).
-- **Project mode:** if `$PWD` is not `$HOME`, `/`, or inside
-  `PIBOX_AGENT_DIR`, mount `$PWD` at the same absolute path rw and use it as
-  workdir. `--no-project` flag forces it off. `$PWD` equal to
-  `PIBOX_WORKSPACE` → just `-w /shared`, no duplicate mount.
+- **Project mode:** mount `$PWD` at the same absolute path rw and use it as
+  workdir, unless it is protected: `/`, `$HOME`, an ancestor of `$HOME`,
+  `~/Library/**`, any dot-dir in `$HOME` (`~/.ssh`, `~/.pibox`, …), or the
+  agent dir (compared case-insensitively). Protected or `--no-project` →
+  `-w /shared`. Inside `PIBOX_WORKSPACE` → `-w /shared/<rel>`, no extra mount.
+  Paths containing `,` `:` `;` can't be mounted by msb: warn and fall back.
+- Ports (`PIBOX_HOST_PORTS`, `ORCA_AGENT_HOOK_PORT`) must be 1–65535.
+- Env vars are forwarded only if exported on the host.
 - Always include `allow@dns,allow@public` in `--net-rule` (any rule replaces defaults).
 - Missing host dirs for workspace/memory/agent dir: create them (mkdir -p). Missing
   extra mount → error.
@@ -93,14 +100,17 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
 
 ## Orca integration (terminal mode)
 
-If `ORCA_AGENT_HOOK_PORT` is set in the environment:
+Always forward, when set: `ORCA_PANE_KEY ORCA_TAB_ID ORCA_WORKTREE_ID
+ORCA_AGENT_LAUNCH_TOKEN ORCA_PI_PREFILL ORCA_PI_SOURCE_AGENT_DIR`.
 
-- forward these env vars when set: `ORCA_PANE_KEY ORCA_TAB_ID ORCA_WORKTREE_ID
-  ORCA_AGENT_LAUNCH_TOKEN ORCA_PI_PREFILL ORCA_PI_SOURCE_AGENT_DIR`, and every
-  variable whose name starts with `ORCA_AGENT_HOOK_`;
-- add `allow@host:tcp:$ORCA_AGENT_HOOK_PORT` to the net rule;
-- if `ORCA_AGENT_HOOK_ENDPOINT` is set and its directory exists, mount that
-  directory read-only at the same absolute path.
+If `ORCA_AGENT_HOOK_PORT` is set and valid and `PIBOX_ORCA_HOOKS=1` (default):
+
+- forward every `ORCA_AGENT_HOOK_*` variable **except
+  `ORCA_AGENT_HOOK_ENDPOINT`**;
+- add `allow@host:tcp:$ORCA_AGENT_HOOK_PORT` to the net rule.
+
+The endpoint file is deliberately not mounted: its directory holds every
+Orca pane's status data, and the extension falls back to env without it.
 
 Guest side, `pibox-entry`: if `ORCA_AGENT_HOOK_PORT` is set, start
 `socat TCP-LISTEN:$PORT,bind=127.0.0.1,fork,reuseaddr TCP:host.microsandbox.internal:$PORT`
@@ -127,7 +137,8 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   `http://host.microsandbox.internal:1234/v1`, `api: "openai-completions"`,
   dummy apiKey, one placeholder model with a clear id the user will replace.
   Must validate against pi's schema (pi loads it without error).
-- `settings.json`: minimal; no defaultModel forcing unless pi requires one.
+- `settings.json`: default `anthropic/claude-sonnet-5-5`; `enabledModels`
+  cycles Claude Sonnet/Opus/Haiku 5.5 and `lmstudio/*`.
 - `AGENTS.md`: short. Environment facts (you are in an isolated VM, root, the
   mounts and their purpose, host unreachable except LM Studio), the shared
   workspace convention (`/shared`), and memory conventions:
