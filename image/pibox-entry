@@ -1,0 +1,24 @@
+#!/bin/sh
+# pibox guest entrypoint.
+# If Orca's hook port is set, relay guest 127.0.0.1:$PORT to the same port on
+# the host (Orca's extension hardcodes http://127.0.0.1:$PORT), then run pi.
+set -eu
+
+port="${ORCA_AGENT_HOOK_PORT:-}"
+if [ -n "$port" ]; then
+  case "$port" in
+    *[!0-9]*|??????*)
+      echo "pibox-entry: ignoring invalid ORCA_AGENT_HOOK_PORT='$port'" >&2
+      ;;
+    *)
+      if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+        echo "pibox-entry: ignoring out-of-range ORCA_AGENT_HOOK_PORT='$port'" >&2
+      else
+        socat "TCP-LISTEN:$port,bind=127.0.0.1,fork,reuseaddr" \
+          "TCP:host.microsandbox.internal:$port" </dev/null >/dev/null 2>&1 &
+      fi
+      ;;
+  esac
+fi
+
+exec pi "$@"
