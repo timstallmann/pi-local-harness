@@ -1,6 +1,6 @@
 ---
 created: 2026-12-11
-status: draft — awaiting choice of sandbox runtime
+status: agreed direction; details being filled in
 ---
 
 # Design (draft)
@@ -91,10 +91,9 @@ Start with no extension: `AGENTS.md` tells the agent to read
 dated session note, append-only to the index. Evaluate community pi memory
 packages later only if this falls short.
 
-## Open questions
+## Decisions (2026-12-11)
 
-- Runtime choice (above).
-- Secrets: API keys passed as env vars into the VM, or kept on the host by a
-  proxy (sbx does this for supported providers).
-- Orca's Pi status hooks talk to a local Orca server; inside the sandbox that
-  host port is blocked. Accept "plain terminal agent" status, or allow it.
+- **Runtime: microsandbox.**
+- **Secrets: env vars** passed into the VM by name from a list in the config.
+- **Orca status display: wanted.** Bridge Orca's Pi hooks into the sandbox
+  (allow exactly the hook channel Orca uses; details in `docs/orca.md`).
