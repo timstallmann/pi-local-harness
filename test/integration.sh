@@ -9,7 +9,10 @@
 #      to the same port on the host.
 #
 # Usage: bash test/integration.sh   (needs docker and python3)
-# Env:   PIBOX_TEST_IMAGE (default pibox:itest), PIBOX_TEST_SKIP_BUILD=1
+# Env:   PIBOX_TEST_IMAGE        image tag to build/test (default pibox:itest)
+#        PIBOX_TEST_SKIP_BUILD=1 test an already-built PIBOX_TEST_IMAGE
+#        PIBOX_TEST_BUILD_ARGS   extra `docker build` args (word-split), e.g.
+#                                "--network host --build-arg PI_VERSION=1.9.1"
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,7 +35,7 @@ cleanup() {
   local pid
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  rm -rf "$WORK"
+  if [[ -n "${PIBOX_TEST_KEEP:-}" ]]; then echo "kept $WORK"; else rm -rf "$WORK"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -134,10 +137,12 @@ start_stub() {
 # --- build ------------------------------------------------------------------
 if [[ "${PIBOX_TEST_SKIP_BUILD:-}" != 1 ]]; then
   echo "building $IMAGE (native arch)..."
-  docker build -q -t "$IMAGE" "$ROOT/image" >/dev/null || fail "docker build failed"
+  # shellcheck disable=SC2086 # intentional word splitting
+  docker build -q ${PIBOX_TEST_BUILD_ARGS:-} -t "$IMAGE" "$ROOT/image" >/dev/null \
+    || fail "docker build failed"
 fi
 docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "image $IMAGE not found"
-pass "image $IMAGE built"
+pass "image $IMAGE available"
 
 # --- 1. pi -> LM Studio stub, AGENTS.md in system prompt ---------------------
 start_stub llm llm "$REPLY"
@@ -197,18 +202,25 @@ start_stub hook hook "$HOOK_REPLY"
 HOOK_PORT="$STUB_PORT"
 
 # A fake `pi` ahead of the real one on PATH: the real pibox-entry starts the
-# relay and execs it; it then calls the hook URL the way Orca's extension does.
+# relay and execs it.
 mkdir -p "$WORK/fakebin"
 cat >"$WORK/fakebin/pi" <<'SH'
 #!/bin/sh
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if curl -fsS -m 3 -X POST -d '{"event":"test"}' \
-      "http://127.0.0.1:$ORCA_AGENT_HOOK_PORT/hook/pi"; then
-    exit 0
-  fi
-  sleep 0.5
-done
-exit 1
+# Stand-in for pi: POST to the hook URL the way Orca's extension does.
+# Uses node (always in the image) as the HTTP client.
+exec node -e '
+const url = `http://127.0.0.1:${process.env.ORCA_AGENT_HOOK_PORT}/hook/pi`;
+(async () => {
+  for (let i = 0; i < 10; i++) {
+    try {
+      const r = await fetch(url, { method: "POST", body: "{\"event\":\"test\"}",
+        headers: { "content-type": "application/json" } });
+      if (r.ok) { console.log(await r.text()); return; }
+    } catch (e) { if (i === 9) console.error(String(e)); }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  process.exit(1);
+})();'
 SH
 chmod +x "$WORK/fakebin/pi"
 
@@ -220,7 +232,7 @@ HOOK_OUT="$(timeout 60 docker run --rm \
 RC=$?
 set -e
 [[ $RC -eq 0 && "$HOOK_OUT" == *"$HOOK_REPLY"* ]] \
-  || fail "relay: curl 127.0.0.1:$HOOK_PORT in guest did not reach host stub (rc=$RC): $HOOK_OUT"
+  || fail "relay: POST to guest 127.0.0.1:$HOOK_PORT did not reach host stub (rc=$RC): $HOOK_OUT"
 grep -q '"path": "/hook/pi"' "$WORK/hook.log" || fail "hook stub saw no /hook/pi request"
 pass "socat relay: guest 127.0.0.1:$HOOK_PORT reaches host hook server"
 
