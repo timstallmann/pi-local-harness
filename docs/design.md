@@ -1,0 +1,100 @@
+---
+created: 2026-12-11
+status: draft — awaiting choice of sandbox runtime
+---
+
+# Design (draft)
+
+Goal: almost no code of our own. Pick an off-the-shelf microVM sandbox that
+already does isolation + egress policy, ship a Pi config folder, and wrap it
+in one short launcher script.
+
+## Pieces
+
+| Piece | What we ship | What we reuse |
+|---|---|---|
+| Isolation + network policy | nothing (config only) | sandbox runtime (see below) |
+| Agent | nothing | Pi (`@earendil-works/pi-coding-agent`) |
+| Model providers | `pi-agent/models.json` | Pi's custom-provider support |
+| Shared instructions | `pi-agent/AGENTS.md` | Pi's global context file loading |
+| Memory | conventions in `AGENTS.md` + a host folder | plain markdown files (optionally a pi memory package later) |
+| Shared folders | a config file listing host dirs | sandbox's virtiofs mounts |
+| Launcher | `pibox` shell script | — |
+| UI | instructions for Orca | Orca (native Pi support; agent command is overridable) |
+
+## Runtime comparison
+
+Research notes: Docker Sandboxes, microsandbox, Gondolin, Apple `container`,
+Lima, devvm, others. Items marked (?) are unverified and must be tested on the Mac.
+
+| | Docker Sandboxes (`sbx`) | microsandbox (`msb`) | Apple `container` | Gondolin |
+|---|---|---|---|---|
+| Isolation | microVM per sandbox | libkrun microVM | VM per container | libkrun/QEMU microVM |
+| Open source | no; Docker sign-in required | yes | yes | yes |
+| Pi support | official Pi kit | official how-to (stale pkg name) | DIY image | official extension, but Pi runs on the host and only tools run in the VM |
+| Host blocked by default | via host proxy; LAN/private ranges need explicit denies (?) | yes: host, loopback, private, link-local, metadata | no; we'd write macOS pf rules | yes, strongest |
+| LM Studio exception | `sbx policy allow network localhost:1234` (documented) | `allow@host:tcp:1234` rule (?) | pf pass rule + LM Studio on LAN | `--tcp-map` |
+| Open internet | yes (TCP via proxy; UDP blocked) | yes | yes | HTTP/HTTPS only (TLS intercepted) |
+| Mounts | virtiofs, multiple, `:ro` | `--mount-dir`, multiple | virtiofs, `:ro` | hostfs |
+| Fresh per session | wrapper must `sbx rm` | `--rm` | `--rm` | yes |
+| Maturity | product, kits experimental | young (0.8.x), active | 1.7.x, stable | 0.14, active |
+| Our glue | ~10-line wrapper + deny list | Dockerfile + wrapper | Dockerfile + wrapper + pf anchor (riskiest) | extension config + mount package |
+
+**Recommendation:** microsandbox — open source, its default network policy
+already matches the requirements (block host/private, allow internet), one
+rule opens LM Studio, and `--rm` gives fresh sandboxes. Fallback: Docker
+Sandboxes, if the closed-source + Docker-account trade-off is acceptable
+(least glue, official Pi kit).
+
+Rejected: Apple `container` (no egress policy; hand-written pf rules are
+the riskiest piece and can break vmnet until reboot); Gondolin (Pi stays on
+the host; HTTP-only egress conflicts with "open internet"); Lima (no
+per-port host exception; full VMs are slower to create fresh).
+
+## Layout
+
+```
+pi-local-harness/
+  pibox                 # launcher script (bash)
+  pi-agent/             # template Pi agent dir (PI_CODING_AGENT_DIR in the VM)
+    AGENTS.md           # shared instructions + memory conventions
+    models.json         # LM Studio + hosted providers
+    settings.json       # default model, packages
+  image/Dockerfile      # node + pi + common tools (if runtime needs it)
+  config.example        # host paths: workspace, memory, extra mounts
+  docs/
+```
+
+Host-side folders (all configurable):
+
+| Host | In sandbox | Mode |
+|---|---|---|
+| `~/agent-workspace` | `/shared` | rw |
+| memory dir (e.g. vault folder) | `/memory` | rw |
+| `~/.pibox/pi-agent` (copied from template on first run; holds sessions) | `/root/.pi/agent` | rw |
+| extra folders from config | `/mnt/<name>` | ro or rw |
+| current directory (if a project) | `/work` | rw |
+
+The host's real `~/.pi/agent` is never mounted (Pi's own guidance).
+
+## Project mode
+
+`pibox` mounts the current directory read-write if one is given. The
+"isolated copy" mode comes for free from Orca: it runs each agent in its own
+git worktree, so changes are reviewed and merged back through git. No extra
+code needed for either mode.
+
+## Memory
+
+Start with no extension: `AGENTS.md` tells the agent to read
+`/memory/index.md` at start and to write per-topic markdown files plus one
+dated session note, append-only to the index. Evaluate community pi memory
+packages later only if this falls short.
+
+## Open questions
+
+- Runtime choice (above).
+- Secrets: API keys passed as env vars into the VM, or kept on the host by a
+  proxy (sbx does this for supported providers).
+- Orca's Pi status hooks talk to a local Orca server; inside the sandbox that
+  host port is blocked. Accept "plain terminal agent" status, or allow it.
