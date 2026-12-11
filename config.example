@@ -1,0 +1,34 @@
+# pibox config (bash, sourced by pibox). Copy to ~/.config/pibox/config
+# (`pibox init` does this), or point PIBOX_CONFIG at another file.
+# Anything left out falls back to these defaults. A leading ~ is expanded.
+
+# Image loaded into microsandbox by `pibox build`.
+PIBOX_IMAGE="pibox:latest"
+
+# Pi agent dir (AGENTS.md, models.json, settings.json, sessions).
+# Mounted at the same absolute path; PI_CODING_AGENT_DIR points at it.
+PIBOX_AGENT_DIR="$HOME/.pibox/agent"
+
+# Shared workspace -> /shared in the sandbox (rw).
+PIBOX_WORKSPACE="$HOME/agent-workspace"
+
+# Memory notes (e.g. an Obsidian vault folder) -> /memory (rw).
+PIBOX_MEMORY_DIR="$HOME/agent-memory"
+
+# Extra host dirs -> /mnt/<basename>. Append :rw for read-write; default ro.
+# PIBOX_MOUNTS=("$HOME/Documents/reference" "$HOME/src/scratch:rw")
+PIBOX_MOUNTS=()
+
+# Host env vars passed into the sandbox by name, only if set on the host.
+PIBOX_ENV=(ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+
+# Host 127.0.0.1 ports the guest may reach as host.microsandbox.internal:PORT
+# (1234 = LM Studio). Everything else on the host/LAN stays blocked.
+PIBOX_HOST_PORTS=(1234)
+
+# Sandbox resources.
+PIBOX_CPUS=4
+PIBOX_RAM=4G
+
+# Extra raw `msb run` args, e.g. (--root-disk 16G).
+PIBOX_MSB_ARGS=()

@@ -1,0 +1,242 @@
+#!/usr/bin/env bats
+# Launcher tests: fake msb on PATH records its args (one per line); no VM needed.
+
+setup() {
+  PIBOX="$BATS_TEST_DIRNAME/../pibox"
+  T=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
+  export HOME="$T/home" PIBOX_CONFIG="$T/config"
+  mkdir -p "$HOME" "$T/bin"
+  cat > "$T/bin/msb" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FAKE_MSB_LOG"
+exit "${FAKE_MSB_EXIT:-0}"
+SH
+  chmod +x "$T/bin/msb"
+  export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
+  unset PIBOX_DRY_RUN COLORTERM ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  for v in $(compgen -e | grep '^ORCA_' || true); do unset "$v"; done
+  cd "$HOME"
+}
+
+# Run pibox via the fake msb; args land in $FAKE_MSB_LOG.
+pibox() { run "$PIBOX" "$@"; }
+args() { cat "$FAKE_MSB_LOG"; }
+# has A B: consecutive args A then B.
+has() { args | grep -qxF -- "$1" && args | grep -A1 -xF -- "$1" | grep -qxF -- "$2"; }
+lacks() { ! args | grep -qF -- "$1"; }
+netrule() { args | grep -A1 -xF -- --net-rule | tail -n1; }
+
+@test "default mounts, same-path agent dir, PI_CODING_AGENT_DIR" {
+  pibox
+  [ "$status" -eq 0 ]
+  [ "$(args | head -n3)" = "$(printf 'run\n--pull\nnever')" ]
+  has --mount-dir "$HOME/.pibox/agent:$HOME/.pibox/agent:rw"
+  has --mount-dir "$HOME/agent-workspace:/shared:rw"
+  has --mount-dir "$HOME/agent-memory:/memory:rw"
+  has -e "PI_CODING_AGENT_DIR=$HOME/.pibox/agent"
+  has --detach-keys "ctrl-^,ctrl-^"
+  has -H pibox
+  [ -d "$HOME/.pibox/agent" ] && [ -d "$HOME/agent-workspace" ] && [ -d "$HOME/agent-memory" ]
+}
+
+@test "config overrides, ~ expanded, cpus/ram/image/msb args" {
+  cat > "$PIBOX_CONFIG" <<'C'
+PIBOX_IMAGE=img:test
+PIBOX_AGENT_DIR="~/agentdir"
+PIBOX_CPUS=2
+PIBOX_RAM=8G
+PIBOX_MSB_ARGS=(--root-disk 16G)
+C
+  pibox
+  has --mount-dir "$HOME/agentdir:$HOME/agentdir:rw"
+  has -c 2
+  has -m 8G
+  has --root-disk 16G
+  [ "$(args | tail -n2 | head -n1)" = "img:test" ]
+}
+
+@test "pi args passed after --" {
+  pibox -p "say hi" --model x
+  [ "$(args | tail -n6)" = "$(printf 'pibox:latest\n--\n-p\nsay hi\n--model\nx')" ]
+}
+
+@test "project mode on: cwd mounted at same path, workdir" {
+  mkdir -p "$T/proj" && cd "$T/proj"
+  pibox
+  has --mount-dir "$T/proj:$T/proj:rw"
+  has -w "$T/proj"
+}
+
+@test "project mode off in \$HOME, /, and agent dir" {
+  pibox
+  has -w /shared
+  lacks "$HOME:$HOME:rw"
+  cd /
+  pibox
+  has -w /shared
+  lacks "/:/:rw"
+  mkdir -p "$HOME/.pibox/agent/sessions" && cd "$HOME/.pibox/agent/sessions"
+  pibox
+  has -w /shared
+  lacks "sessions:"
+}
+
+@test "--no-project forces project mode off" {
+  mkdir -p "$T/proj" && cd "$T/proj"
+  pibox --no-project
+  has -w /shared
+  lacks "$T/proj"
+}
+
+@test "cwd == workspace: -w /shared, no duplicate mount" {
+  mkdir -p "$HOME/agent-workspace/sub" && cd "$HOME/agent-workspace"
+  pibox
+  has -w /shared
+  [ "$(args | grep -c agent-workspace)" -eq 1 ]
+  cd sub
+  pibox
+  has -w /shared/sub
+}
+
+@test "env forwarded by name only when set" {
+  export OPENAI_API_KEY=sk-1 GEMINI_API_KEY="" COLORTERM=truecolor
+  pibox
+  has -e OPENAI_API_KEY
+  has -e GEMINI_API_KEY
+  has -e COLORTERM
+  lacks ANTHROPIC_API_KEY
+  lacks OPENROUTER_API_KEY
+  lacks sk-1
+}
+
+@test "TERM forwarded with value" {
+  TERM=xterm-kitty pibox
+  has -e TERM=xterm-kitty
+}
+
+@test "net rule: host ports then allow@dns,allow@public" {
+  [ "$(pibox; netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
+  echo 'PIBOX_HOST_PORTS=(1234 8080)' > "$PIBOX_CONFIG"
+  pibox
+  [ "$(netrule)" = "allow@host:tcp:1234,allow@host:tcp:8080,allow@dns,allow@public" ]
+  echo 'PIBOX_HOST_PORTS=()' > "$PIBOX_CONFIG"
+  pibox
+  [ "$(netrule)" = "allow@dns,allow@public" ]
+}
+
+@test "orca: vars, hook port in net rule, endpoint dir ro" {
+  mkdir -p "$T/orca"
+  export ORCA_AGENT_HOOK_PORT=4567 ORCA_AGENT_HOOK_TOKEN=tok ORCA_AGENT_HOOK_FUTURE=x \
+    ORCA_AGENT_HOOK_ENDPOINT="$T/orca/endpoint.json" ORCA_PANE_KEY=p ORCA_PI_PREFILL=hi
+  pibox
+  for v in ORCA_AGENT_HOOK_PORT ORCA_AGENT_HOOK_TOKEN ORCA_AGENT_HOOK_FUTURE \
+           ORCA_AGENT_HOOK_ENDPOINT ORCA_PANE_KEY ORCA_PI_PREFILL; do has -e "$v"; done
+  lacks ORCA_TAB_ID
+  lacks tok
+  [ "$(netrule)" = "allow@host:tcp:1234,allow@host:tcp:4567,allow@dns,allow@public" ]
+  has --mount-dir "$T/orca:$T/orca:ro"
+}
+
+@test "orca: no endpoint mount if its dir is missing; no hook vars without port" {
+  export ORCA_AGENT_HOOK_PORT=4567 ORCA_AGENT_HOOK_ENDPOINT="$T/nope/endpoint.json"
+  pibox
+  lacks "$T/nope"
+  unset ORCA_AGENT_HOOK_PORT
+  export ORCA_AGENT_HOOK_TOKEN=tok ORCA_PANE_KEY=p
+  pibox
+  has -e ORCA_PANE_KEY
+  lacks ORCA_AGENT_HOOK
+  [ "$(netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
+}
+
+@test "extra mounts: ro default, :rw honoured, ~ expanded" {
+  mkdir -p "$T/ref" "$HOME/scratch" "$T/ro dir"
+  printf 'PIBOX_MOUNTS=(%q "~/scratch:rw" %q)\n' "$T/ref" "$T/ro dir:ro" > "$PIBOX_CONFIG"
+  pibox
+  has --mount-dir "$T/ref:/mnt/ref:ro"
+  has --mount-dir "$HOME/scratch:/mnt/scratch:rw"
+  has --mount-dir "$T/ro dir:/mnt/ro dir:ro"
+}
+
+@test "missing extra mount errors without running msb" {
+  printf 'PIBOX_MOUNTS=(%q)\n' "$T/missing" > "$PIBOX_CONFIG"
+  pibox
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"$T/missing"* ]]
+  [ ! -e "$FAKE_MSB_LOG" ]
+}
+
+@test "shell uses --entrypoint bash" {
+  pibox shell
+  [ "$status" -eq 0 ]
+  has --entrypoint bash
+  [ "$(args | tail -n1)" = "pibox:latest" ]
+  pibox shell -c "echo hi"
+  [ "$(args | tail -n3 | head -n1)" = "--" ]
+}
+
+@test "exit code of msb is passed through" {
+  FAKE_MSB_EXIT=42 pibox
+  [ "$status" -eq 42 ]
+}
+
+@test "--dry-run prints one quoted arg per line and does not run msb" {
+  mkdir -p "$T/my proj" && cd "$T/my proj"
+  pibox --dry-run -p "a b"
+  [ "$status" -eq 0 ]
+  [ ! -e "$FAKE_MSB_LOG" ]
+  [ "${lines[0]}" = msb ]
+  [ "${lines[1]}" = run ]
+  [[ "$output" == *"$(printf '%q' "$T/my proj:$T/my proj:rw")"* ]]
+  [ "${lines[${#lines[@]}-1]}" = "a\\ b" ]
+  PIBOX_DRY_RUN=1 run "$PIBOX" --no-project
+  [ "${lines[0]}" = msb ]
+  [ ! -e "$FAKE_MSB_LOG" ]
+}
+
+@test "init creates dirs, copies template and config, does not clobber" {
+  tpl="$T/tpl"; mkdir -p "$tpl"
+  echo new > "$tpl/AGENTS.md"; echo '{}' > "$tpl/models.json"
+  mkdir -p "$HOME/.pibox/agent" && echo mine > "$HOME/.pibox/agent/AGENTS.md"
+  PIBOX_TEMPLATE_DIR="$tpl" pibox init
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.pibox/agent/AGENTS.md")" = mine ]
+  [ "$(cat "$HOME/.pibox/agent/models.json")" = "{}" ]
+  [ -d "$HOME/agent-workspace" ] && [ -d "$HOME/agent-memory" ]
+  cmp "$PIBOX_CONFIG" "$BATS_TEST_DIRNAME/../config.example"
+  echo "# custom" > "$PIBOX_CONFIG"
+  PIBOX_TEMPLATE_DIR="$tpl" pibox init
+  [ "$status" -eq 0 ]
+  [ "$(cat "$PIBOX_CONFIG")" = "# custom" ]
+  [ ! -e "$FAKE_MSB_LOG" ]
+}
+
+@test "init uses the repo's agent-template when run via a symlink" {
+  [ -d "$BATS_TEST_DIRNAME/../agent-template" ] || skip "agent-template/ not present yet"
+  ln -s "$PIBOX" "$T/bin/pibox-link"
+  run "$T/bin/pibox-link" init
+  [ "$status" -eq 0 ]
+  for f in "$BATS_TEST_DIRNAME"/../agent-template/*; do [ -e "$HOME/.pibox/agent/$(basename "$f")" ]; done
+}
+
+@test "help" {
+  pibox help
+  [ "$status" -eq 0 ] && [[ "$output" == Usage:* ]]
+  pibox -h
+  [[ "$output" == Usage:* ]]
+  [ ! -e "$FAKE_MSB_LOG" ]
+}
+
+@test "build uses docker then msb load" {
+  cat > "$T/bin/docker" <<'SH'
+#!/usr/bin/env bash
+echo "docker $*" >> "$FAKE_MSB_LOG.build"
+SH
+  printf '#!/usr/bin/env bash\necho "msb $* $(cat | wc -c)" >> "$FAKE_MSB_LOG.build"\n' > "$T/bin/msb"
+  chmod +x "$T/bin/docker" "$T/bin/msb"
+  pibox build
+  [ "$status" -eq 0 ]
+  grep -q '^docker build --platform linux/arm64 -t pibox:latest .*/image$' "$FAKE_MSB_LOG.build"
+  grep -q '^docker save pibox:latest' "$FAKE_MSB_LOG.build"
+  grep -q '^msb load' "$FAKE_MSB_LOG.build"
+}

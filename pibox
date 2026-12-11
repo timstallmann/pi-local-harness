@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# pibox: run the pi coding agent in a fresh microsandbox (msb) microVM.
+# See docs/spec.md. Must stay bash 3.2 compatible (macOS) and shellcheck-clean.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: pibox [--dry-run] [--no-project] [command | pi args...]
+
+Commands:
+  (default)   run pi in a fresh ephemeral sandbox; all args go to pi
+  shell       bash in a fresh sandbox with the same mounts
+  init        create host dirs, copy agent template and config (no overwrite)
+  build       build the image (docker, else Apple container) and msb load it
+  help, -h    this help
+
+Flags (before the command):
+  --dry-run     print the msb command, one shell-quoted arg per line (or PIBOX_DRY_RUN=1)
+  --no-project  do not mount the current directory
+
+Environment:
+  PIBOX_CONFIG        config file (default ~/.config/pibox/config)
+  PIBOX_TEMPLATE_DIR  agent template dir for init (default <repo>/agent-template)
+EOF
+}
+
+die() { echo "pibox: $*" >&2; exit 1; }
+# Expand a leading ~ (config values are often written quoted).
+expand() { case $1 in \~|\~/*) printf '%s\n' "$HOME${1#"~"}" ;; *) printf '%s\n' "$1" ;; esac; }
+# Physical path of an existing dir, else the input unchanged.
+real() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
+
+# Repo dir from this script's real location (portable symlink walk, no readlink -f).
+src=${BASH_SOURCE[0]}
+while [ -L "$src" ]; do
+  dir=$(cd -P "$(dirname "$src")" && pwd)
+  src=$(readlink "$src")
+  case $src in /*) ;; *) src=$dir/$src ;; esac
+done
+REPO=$(cd -P "$(dirname "$src")" && pwd)
+
+# Defaults, then the config file.
+PIBOX_IMAGE="pibox:latest"
+PIBOX_AGENT_DIR="$HOME/.pibox/agent"
+PIBOX_WORKSPACE="$HOME/agent-workspace"
+PIBOX_MEMORY_DIR="$HOME/agent-memory"
+PIBOX_MOUNTS=()
+PIBOX_ENV=(ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+PIBOX_HOST_PORTS=(1234)
+PIBOX_CPUS=4
+PIBOX_RAM=4G
+PIBOX_MSB_ARGS=()
+CONFIG=$(expand "${PIBOX_CONFIG:-$HOME/.config/pibox/config}")
+# shellcheck source=/dev/null
+if [ -f "$CONFIG" ]; then . "$CONFIG"; fi
+AGENT=$(expand "$PIBOX_AGENT_DIR")
+WS=$(expand "$PIBOX_WORKSPACE")
+MEM=$(expand "$PIBOX_MEMORY_DIR")
+for d in "$AGENT" "$WS" "$MEM"; do
+  case $d in /*) ;; *) die "path must be absolute: $d" ;; esac
+done
+
+DRY=${PIBOX_DRY_RUN:-0} PROJECT=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run) DRY=1 ;;
+    --no-project) PROJECT=0 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+  shift
+done
+CMD=run
+case ${1:-} in
+  shell|init|build) CMD=$1; shift ;;
+  help|-h|--help) usage; exit 0 ;;
+esac
+
+if [ "$CMD" = init ]; then
+  tpl=${PIBOX_TEMPLATE_DIR:-$REPO/agent-template}
+  [ -d "$tpl" ] || die "agent template not found: $tpl"
+  mkdir -p "$AGENT" "$WS" "$MEM" "$(dirname "$CONFIG")"
+  for f in "$tpl"/*; do
+    [ -e "$f" ] || continue
+    if [ -e "$AGENT/$(basename "$f")" ]; then echo "keep   $AGENT/$(basename "$f")"
+    else cp -R "$f" "$AGENT/" && echo "copied $AGENT/$(basename "$f")"; fi
+  done
+  if [ -e "$CONFIG" ]; then echo "keep   $CONFIG"
+  else cp "$REPO/config.example" "$CONFIG" && echo "copied $CONFIG"; fi
+  exit 0
+fi
+
+if [ "$CMD" = build ]; then
+  if command -v docker >/dev/null 2>&1; then
+    docker build --platform linux/arm64 -t "$PIBOX_IMAGE" "$REPO/image"
+    docker save "$PIBOX_IMAGE" | msb load
+  elif command -v container >/dev/null 2>&1; then
+    tar=$(mktemp "${TMPDIR:-/tmp}/pibox-image.XXXXXX")
+    trap 'rm -f "$tar"' EXIT
+    container build --platform linux/arm64 -t "$PIBOX_IMAGE" "$REPO/image"
+    container image save --platform linux/arm64 -o "$tar" "$PIBOX_IMAGE"
+    msb load --input "$tar" --tag "$PIBOX_IMAGE"
+  else
+    die "need docker or Apple container to build the image"
+  fi
+  exit 0
+fi
+
+# --- run / shell ---
+[ "$DRY" = 1 ] || mkdir -p "$AGENT" "$WS" "$MEM"
+a=(run --pull never -c "$PIBOX_CPUS" -m "$PIBOX_RAM" --detach-keys "ctrl-^,ctrl-^" -H pibox
+   --mount-dir "$AGENT:$AGENT:rw" --mount-dir "$WS:/shared:rw" --mount-dir "$MEM:/memory:rw")
+
+for m in ${PIBOX_MOUNTS[@]+"${PIBOX_MOUNTS[@]}"}; do
+  p=$m mode=ro
+  case $m in *:ro|*:rw) p=${m%:*} mode=${m##*:} ;; esac
+  p=$(expand "$p")
+  [ -d "$p" ] || die "extra mount not found: $p"
+  a+=(--mount-dir "$p:/mnt/$(basename "$p"):$mode")
+done
+
+# Orca hook endpoint dir: read-only at the same path.
+if [ -n "${ORCA_AGENT_HOOK_PORT:-}" ] && [ -n "${ORCA_AGENT_HOOK_ENDPOINT:-}" ]; then
+  d=$(dirname "$ORCA_AGENT_HOOK_ENDPOINT")
+  if [ -d "$d" ]; then a+=(--mount-dir "$d:$d:ro"); fi
+fi
+
+# Project mode: mount $PWD at the same path unless it is $HOME, /, or in the agent dir.
+here=$(real "$PWD") ws=$(real "$WS")
+case "$here/" in
+  "$ws/"*) a+=(-w "/shared${here#"$ws"}") ;;   # in the workspace: no duplicate mount
+  "$(real "$HOME")/"|//|"$(real "$AGENT")/"*) a+=(-w /shared) ;;
+  *) if [ "$PROJECT" = 1 ]; then a+=(--mount-dir "$PWD:$PWD:rw" -w "$PWD"); else a+=(-w /shared); fi ;;
+esac
+
+a+=(-e "PI_CODING_AGENT_DIR=$AGENT" -e "TERM=${TERM:-xterm-256color}")
+if [ -n "${COLORTERM+x}" ]; then a+=(-e COLORTERM); fi
+for n in ${PIBOX_ENV[@]+"${PIBOX_ENV[@]}"}; do
+  if [ -n "${!n+x}" ]; then a+=(-e "$n"); fi
+done
+
+# Orca: pane vars whenever set (title status needs only ORCA_PANE_KEY);
+# hook vars and the hook port only when ORCA_AGENT_HOOK_PORT is set.
+ports=(${PIBOX_HOST_PORTS[@]+"${PIBOX_HOST_PORTS[@]}"})
+orca=(ORCA_PANE_KEY ORCA_TAB_ID ORCA_WORKTREE_ID ORCA_AGENT_LAUNCH_TOKEN ORCA_PI_PREFILL ORCA_PI_SOURCE_AGENT_DIR)
+if [ -n "${ORCA_AGENT_HOOK_PORT:-}" ]; then
+  # shellcheck disable=SC2207 # env var names contain no whitespace
+  orca+=($(compgen -e | grep '^ORCA_AGENT_HOOK_' || true))
+  ports+=("$ORCA_AGENT_HOOK_PORT")
+fi
+for n in "${orca[@]}"; do
+  if [ -n "${!n+x}" ]; then a+=(-e "$n"); fi
+done
+rule=""
+for p in ${ports[@]+"${ports[@]}"}; do rule="${rule}allow@host:tcp:$p,"; done
+a+=(--net-rule "${rule}allow@dns,allow@public")
+
+a+=(${PIBOX_MSB_ARGS[@]+"${PIBOX_MSB_ARGS[@]}"})
+if [ "$CMD" = shell ]; then a+=(--entrypoint bash); fi
+a+=("$PIBOX_IMAGE")
+if [ "$CMD" = run ] || [ $# -gt 0 ]; then a+=(-- ${1+"$@"}); fi
+
+if [ "$DRY" = 1 ]; then
+  printf '%q\n' msb "${a[@]}"
+  exit 0
+fi
+exec msb "${a[@]}"
