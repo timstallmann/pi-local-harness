@@ -13,7 +13,7 @@ exit "${FAKE_MSB_EXIT:-0}"
 SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
-  unset PIBOX_DRY_RUN COLORTERM ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL COLORTERM ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
   for v in $(compgen -e | grep '^ORCA_' || true); do unset "$v"; done
   cd "$HOME"
 }
@@ -239,4 +239,46 @@ SH
   grep -q '^docker build --platform linux/arm64 -t pibox:latest .*/image$' "$FAKE_MSB_LOG.build"
   grep -q '^docker save pibox:latest' "$FAKE_MSB_LOG.build"
   grep -q '^msb load' "$FAKE_MSB_LOG.build"
+}
+
+@test "models: syncs LM Studio ids, keeps settings, skips embeddings" {
+  mkdir -p "$HOME/.pibox/agent"
+  cat > "$HOME/.pibox/agent/models.json" <<'J'
+{"providers":{"lmstudio":{"baseUrl":"http://host.microsandbox.internal:1234/v1","api":"openai-completions","apiKey":"lmstudio",
+ "models":[{"id":"old-gone"},{"id":"qwen3","contextWindow":65536}]}},"other":1}
+J
+  cat > "$T/bin/curl" <<'SH'
+#!/usr/bin/env bash
+echo "$@" > "$FAKE_CURL_LOG"
+echo '{"data":[{"id":"qwen3"},{"id":"gemma-4"},{"id":"text-embedding-nomic"}]}'
+SH
+  chmod +x "$T/bin/curl"
+  export FAKE_CURL_LOG="$T/curl.args" PIBOX_LMSTUDIO_URL=http://127.0.0.1:9999
+  pibox models
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'lmstudio/qwen3\nlmstudio/gemma-4')" ]
+  grep -q "http://127.0.0.1:9999/v1/models" "$FAKE_CURL_LOG"
+  f="$HOME/.pibox/agent/models.json"
+  [ "$(jq -c '.providers.lmstudio.models' "$f")" = '[{"id":"qwen3","contextWindow":65536},{"id":"gemma-4"}]' ]
+  [ "$(jq -r '.providers.lmstudio.baseUrl' "$f")" = "http://host.microsandbox.internal:1234/v1" ]
+  [ "$(jq '.other' "$f")" = 1 ]
+  [ ! -e "$FAKE_MSB_LOG" ]
+}
+
+@test "models: fails cleanly without models.json or LM Studio" {
+  pibox models
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"pibox init"* ]]
+  mkdir -p "$HOME/.pibox/agent" && echo '{}' > "$HOME/.pibox/agent/models.json"
+  printf '#!/bin/sh\nexit 7\n' > "$T/bin/curl" && chmod +x "$T/bin/curl"
+  pibox models
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not reachable"* ]]
+  [ "$(cat "$HOME/.pibox/agent/models.json")" = "{}" ]
+}
+
+@test "ANTHROPIC_OAUTH_TOKEN forwarded by name when set" {
+  ANTHROPIC_OAUTH_TOKEN=sk-ant-oat-secret pibox
+  has -e ANTHROPIC_OAUTH_TOKEN
+  lacks sk-ant-oat-secret
 }

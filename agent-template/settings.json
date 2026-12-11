@@ -1,4 +1,13 @@
 {
   "$schema": "https://pi.dev/schemas/settings.schema.json",
-  "collapseChangelog": true
+  "collapseChangelog": true,
+  "defaultProvider": "anthropic",
+  "defaultModel": "claude-sonnet-5-5",
+  "defaultThinkingLevel": "medium",
+  "enabledModels": [
+    "anthropic/claude-sonnet-5-5",
+    "anthropic/claude-opus-5-5",
+    "anthropic/claude-haiku-5-5",
+    "lmstudio/*"
+  ]
 }

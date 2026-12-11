@@ -12,6 +12,7 @@ Commands:
   shell       bash in a fresh sandbox with the same mounts
   init        create host dirs, copy agent template and config (no overwrite)
   build       build the image (docker, else Apple container) and msb load it
+  models      list LM Studio's models into the agent dir's models.json
   help, -h    this help
 
 Flags (before the command):
@@ -21,6 +22,7 @@ Flags (before the command):
 Environment:
   PIBOX_CONFIG        config file (default ~/.config/pibox/config)
   PIBOX_TEMPLATE_DIR  agent template dir for init (default <repo>/agent-template)
+  PIBOX_LMSTUDIO_URL  LM Studio base URL on the host for `models` (default http://127.0.0.1:1234)
 EOF
 }
 
@@ -45,7 +47,7 @@ PIBOX_AGENT_DIR="$HOME/.pibox/agent"
 PIBOX_WORKSPACE="$HOME/agent-workspace"
 PIBOX_MEMORY_DIR="$HOME/agent-memory"
 PIBOX_MOUNTS=()
-PIBOX_ENV=(ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
 PIBOX_HOST_PORTS=(1234)
 PIBOX_CPUS=4
 PIBOX_RAM=4G
@@ -72,7 +74,7 @@ while [ $# -gt 0 ]; do
 done
 CMD=run
 case ${1:-} in
-  shell|init|build) CMD=$1; shift ;;
+  shell|init|build|models) CMD=$1; shift ;;
   help|-h|--help) usage; exit 0 ;;
 esac
 
@@ -103,6 +105,23 @@ if [ "$CMD" = build ]; then
   else
     die "need docker or Apple container to build the image"
   fi
+  exit 0
+fi
+
+if [ "$CMD" = models ]; then
+  # Replace the lmstudio provider's model list with what LM Studio serves now,
+  # keeping per-model settings for ids already listed. Skips embedding models.
+  f=$AGENT/models.json url=${PIBOX_LMSTUDIO_URL:-http://127.0.0.1:1234}
+  [ -f "$f" ] || die "no $f; run 'pibox init' first"
+  list=$(curl -fsS "$url/v1/models") || die "LM Studio not reachable at $url"
+  tmp=$(mktemp "$f.XXXXXX")
+  if ! jq --argjson m "$list" '
+    [$m.data[].id | select(test("embed"; "i") | not)] as $ids
+    | (.providers.lmstudio.models // []) as $old
+    | .providers.lmstudio.models = [$ids[] as $id | ($old | map(select(.id == $id)) | .[0]) // {id: $id}]
+  ' "$f" >"$tmp"; then rm -f "$tmp"; die "could not update $f"; fi
+  mv "$tmp" "$f"
+  jq -r '.providers.lmstudio.models[].id | "lmstudio/" + .' "$f"
   exit 0
 fi
 

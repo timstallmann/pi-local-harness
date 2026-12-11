@@ -13,6 +13,7 @@
 #        PIBOX_TEST_SKIP_BUILD=1 test an already-built PIBOX_TEST_IMAGE
 #        PIBOX_TEST_BUILD_ARGS   extra `docker build` args (word-split), e.g.
 #                                "--network host --build-arg PI_VERSION=1.9.1"
+#        PIBOX_TEST_KEEP=1       keep the temp dir (stub logs, agent dir)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,7 +34,7 @@ WORK="$(cd "$WORK" && pwd -P)"
 PIDS=()
 cleanup() {
   local pid
-  for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
   if [[ -n "${PIBOX_TEST_KEEP:-}" ]]; then echo "kept $WORK"; else rm -rf "$WORK"; fi
 }

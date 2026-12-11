@@ -51,4 +51,7 @@ uses you for research, writing, design, and coding.
 
 - Use `YYYY-MM-DD` dates, `[[wikilinks]]` between notes, and plain markdown.
 - Record durable facts, preferences, and decisions; not transcripts.
-- Never store secrets: no API keys, tokens, passwords, or private personal data.
+- Other sessions may edit memory at the same time: re-read a note right
+  before editing it, and change only the part you mean to.
+- Never store secrets (API keys, tokens, passwords) or sensitive personal
+  data (ID numbers, financial or health details).

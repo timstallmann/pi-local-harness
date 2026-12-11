@@ -20,7 +20,9 @@ PIBOX_MEMORY_DIR="$HOME/agent-memory"
 PIBOX_MOUNTS=()
 
 # Host env vars passed into the sandbox by name, only if set on the host.
-PIBOX_ENV=(ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+# ANTHROPIC_OAUTH_TOKEN: a `claude setup-token` token, as an alternative to
+# `pibox auth login anthropic --no-browser` (which stores OAuth in the agent dir).
+PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
 
 # Host 127.0.0.1 ports the guest may reach as host.microsandbox.internal:PORT
 # (1234 = LM Studio). Everything else on the host/LAN stays blocked.
