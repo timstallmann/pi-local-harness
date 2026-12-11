@@ -169,6 +169,9 @@ bats test/pibox.bats
 bash test/integration.sh
 ```
 
+On the Mac, `bash test/mac-smoke.sh` checks the VM's isolation and shared
+folders for real. See [docs/testing-on-mac.md](docs/testing-on-mac.md).
+
 The bats tests fake `msb` and need no VM. `test/integration.sh` builds the
 image with Docker, then runs Pi in it against a fake LM Studio server, on
 Linux. Design notes are in [docs/](docs/).

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Smoke test on the real Mac: isolation, network policy and mounts of a pibox VM.
+# Needs msb, python3, and a built image (`pibox build`). Uses a temporary
+# config and temporary folders, so your real pibox setup is not touched.
+# Run from the repo: bash test/mac-smoke.sh
+set -euo pipefail
+
+REPO=$(cd "$(dirname "$0")/.." && pwd -P)
+PIBOX="$REPO/pibox"
+T=$(mktemp -d "${TMPDIR:-/tmp}/pibox-smoke.XXXXXX")
+pids=()
+cleanup() {
+  for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  rm -rf "$T"
+}
+trap cleanup EXIT
+
+# Pick a free TCP port on the host.
+freeport() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+# Serve $T/www over HTTP on host address $1, port $2.
+serve() { python3 -m http.server "$2" --bind "$1" --directory "$T/www" >/dev/null 2>&1 & pids+=($!); }
+
+mkdir -p "$T/www" "$T/agent" "$T/ws" "$T/mem" "$T/ro" "$T/rw"
+echo ok >"$T/www/ok"
+ALLOWED=$(freeport); BLOCKED=$(freeport); LAN=$(freeport); LAN6=$(freeport)
+serve 127.0.0.1 "$ALLOWED"
+serve 127.0.0.1 "$BLOCKED"
+serve 0.0.0.0 "$LAN"
+serve :: "$LAN6"
+sleep 1
+
+LANIP=$(ipconfig getifaddr en0 2>/dev/null || true)
+GW=$(route -n get default 2>/dev/null | awk '/gateway:/ {print $2}' || true)
+LANIP6=$(ifconfig en0 2>/dev/null | awk '/inet6 / && $2 !~ /^fe80/ {print $2; exit}' || true)
+
+cat >"$T/config" <<EOF
+PIBOX_AGENT_DIR="$T/agent"
+PIBOX_WORKSPACE="$T/ws"
+PIBOX_MEMORY_DIR="$T/mem"
+PIBOX_MOUNTS=("$T/ro" "$T/rw:rw")
+PIBOX_HOST_PORTS=($ALLOWED)
+EOF
+
+# Each guest check prints "PASS name" or "FAIL name".
+read -r -d '' GUEST <<'EOF' || true
+ck() { name=$1; shift; if "$@" >/dev/null 2>&1; then echo "PASS $name"; else echo "FAIL $name"; fi; }
+no() { name=$1; shift; if "$@" >/dev/null 2>&1; then echo "FAIL $name"; else echo "PASS $name"; fi; }
+get() { curl -fsS --max-time 5 "$@"; }
+H=host.microsandbox.internal
+ck "runs as root"                     test "$(id -u)" = 0
+ck "internet (https)"                 get https://example.com
+ck "allowed host port"                get "http://$H:$ALLOWED/ok"
+no "other host loopback port"         get "http://$H:$BLOCKED/ok"
+if [ -n "$LANIP" ]; then
+  no "host LAN IP"                    get "http://$LANIP:$LAN/ok"
+fi
+if [ -n "$GW" ]; then
+  no "LAN router"                     get "http://$GW/"
+fi
+no "cloud metadata"                   get http://169.254.169.254/
+if [ -n "$LANIP6" ]; then
+  no "host LAN IPv6"                   get "http://[$LANIP6]:$LAN6/ok"
+fi
+ck "write /shared"                    sh -c 'echo guest > /shared/from-guest'
+ck "write /memory"                    sh -c 'echo guest > /memory/from-guest'
+ck "write rw extra mount"             sh -c 'echo guest > /mnt/rw/from-guest'
+no "write ro extra mount"             sh -c 'echo guest > /mnt/ro/from-guest'
+ck "pi installed"                     pi --version
+ln -s from-guest /shared/link 2>/dev/null || true
+if [ -L /shared/link ]; then echo "INFO symlinks in mounts: kept as symlinks"
+else echo "INFO symlinks in mounts: not kept (microsandbox issue #2063)"; fi
+EOF
+
+echo "== guest checks (fresh VM)"
+out=$(cd "$T" && PIBOX_CONFIG="$T/config" "$PIBOX" --no-project shell -c \
+  "ALLOWED=$ALLOWED BLOCKED=$BLOCKED LAN=$LAN LAN6=$LAN6 LANIP='$LANIP' LANIP6='$LANIP6' GW='$GW'; $GUEST" </dev/null 2>&1) || true
+echo "$out"
+
+echo "== host checks"
+fails=$(printf '%s\n' "$out" | grep -c '^FAIL' || true)
+for f in ws/from-guest mem/from-guest rw/from-guest; do
+  if [ -f "$T/$f" ]; then echo "PASS host sees $f"; else echo "FAIL host sees $f"; fails=$((fails + 1)); fi
+done
+if [ -e "$T/ro/from-guest" ]; then echo "FAIL guest wrote to the read-only mount"; fails=$((fails + 1)); fi
+if ! printf '%s\n' "$out" | grep -q '^PASS runs as root'; then
+  echo "FAIL the VM did not start or the checks did not run (output above)"; fails=$((fails + 1))
+fi
+
+echo "== $fails failure(s)"
+[ "$fails" -eq 0 ]
