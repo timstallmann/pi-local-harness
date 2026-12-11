@@ -1,0 +1,165 @@
+# pibox
+
+Run the [Pi coding agent](https://github.com/earendil-works/pi) in a fresh,
+throwaway microVM on your Mac, one VM per session. The VM boundary comes from
+[microsandbox](https://github.com/superradcompany/microsandbox). pibox itself
+is one short bash script plus a Pi config folder.
+
+- **Isolation:** each session is its own VM. Pi runs as root inside it.
+- **Network:** open internet. Your Mac and your local network are blocked
+  (IPv4 and IPv6), except LM Studio. The blocking happens on the Mac side, so
+  nothing inside the VM can undo it.
+- **Shared folders:** a workspace, a memory folder and any extra folders you
+  list are shared live with every session.
+- **Models:** Claude (subscription sign-in or API key), local models in
+  LM Studio, and any other provider Pi supports.
+- **Orca:** works as Orca's Pi command, including the status display.
+
+## Requirements
+
+- Apple Silicon Mac. Developed for macOS 27, not yet tested on it.
+- [microsandbox](https://github.com/superradcompany/microsandbox):
+  `brew install superradcompany/tap/microsandbox` (check with `msb doctor`).
+- Docker or Apple's `container` tool, to build the image.
+- `jq` and `curl`, for `pibox models`. Both come with recent macOS.
+
+## Setup
+
+```bash
+git clone https://github.com/timstallmann/pi-local-harness ~/src/pi-local-harness
+```
+
+```bash
+ln -s ~/src/pi-local-harness/pibox ~/.local/bin/pibox
+```
+
+```bash
+pibox build
+```
+
+```bash
+pibox init
+```
+
+`pibox build` builds the image and loads it into microsandbox. `pibox init`
+creates your folders and copies in the Pi config without overwriting anything:
+
+| On your Mac | In the VM | What it is |
+|---|---|---|
+| `~/.config/pibox/config` | | pibox settings: folders, API keys to pass in, resources |
+| `~/.pibox/agent/` | same path | Pi's config folder: `AGENTS.md`, `models.json`, `settings.json`, sign-ins, sessions |
+| `~/agent-workspace/` | `/shared` | shared workspace for you and the agents |
+| `~/agent-memory/` | `/memory` | long-term memory as markdown (can be an Obsidian vault folder) |
+
+Edit `~/.config/pibox/config` to change any of these paths or add extra folders.
+
+### Local models (LM Studio)
+
+Start LM Studio's server (it can stay on localhost), load your models, then:
+
+```bash
+pibox models
+```
+
+This writes LM Studio's current models into `~/.pibox/agent/models.json`.
+Run it again whenever you add a model. Settings you add to a model there by
+hand, such as `contextWindow`, are kept.
+
+### Claude
+
+Sign in once with your Claude subscription. Pi prints a link: open it in your
+browser, then paste the code back into the terminal:
+
+```bash
+pibox auth login anthropic --no-browser
+```
+
+The sign-in is saved in `~/.pibox/agent/auth.json` and used by every session.
+Alternatives: set `ANTHROPIC_API_KEY`, or set `ANTHROPIC_OAUTH_TOKEN` to a
+`claude setup-token` token, in your shell. pibox passes both into the VM.
+
+Note: Anthropic's terms restrict using Claude.ai sign-in in third-party
+tools, and Pi warns that such usage may be billed as extra usage. An API key
+avoids both.
+
+### Other providers
+
+Export the provider's key in your shell (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
+`GEMINI_API_KEY`, …) and add its name to `PIBOX_ENV` in your config if it is
+not listed. Or sign in with `pibox auth login <provider> --no-browser`.
+
+## Use
+
+```bash
+pibox
+```
+
+Starts Pi in a new VM. Started from a project folder, pibox shares that folder
+with the VM and Pi works in it. Started from your home folder (or with
+`--no-project`), Pi works in `/shared`. The VM is deleted when Pi exits;
+anything outside the shared folders goes with it.
+
+- Arguments go to Pi, e.g. `pibox --model lmstudio/qwen3` or `pibox -p "summarise /shared/notes.md"`.
+- `Ctrl+P` switches models. The list is `enabledModels` in `~/.pibox/agent/settings.json`.
+- `pibox shell` opens bash in a fresh VM with the same folders, for debugging.
+- `pibox --dry-run` prints the `msb` command instead of running it.
+
+### Shared instructions and memory
+
+`~/.pibox/agent/AGENTS.md` is loaded into every session: it describes the
+VM, the shared folders and how to use memory. Edit it freely. Projects can add
+their own `AGENTS.md`, which Pi loads as well.
+
+Memory is plain markdown in `/memory`: an append-only `index.md`, one note
+per topic under `topics/`, and one note per session under `sessions/`, with
+frontmatter and `[[wikilinks]]` so it works as an Obsidian vault.
+
+## Orca
+
+In [Orca](https://github.com/stablyai/orca) → Settings → Agents → Pi:
+
+- **Command:** the full path to `pibox`.
+- **Environment:** `PI_CODING_AGENT_DIR=/Users/<you>/.pibox/agent`.
+
+Orca installs its Pi extensions into that folder, which every VM shares.
+Status reaches Orca through a relay inside the VM that forwards Orca's hook
+port, which pibox opens just for that session. If you restart Orca, restart
+open Pi panes too: the hook port changes. Orca's structured-chat mode is not
+supported yet. Details: [docs/orca.md](docs/orca.md).
+
+## Security model
+
+- **The boundary is the microVM.** Pi can do anything inside it, including
+  installing packages and running code from the internet.
+- **What Pi can change on your Mac:** the shared folders. That includes the
+  project folder, read-write, so use git. It also includes the Pi config
+  folder, which holds sign-in tokens and `AGENTS.md`.
+- **API keys you pass in** are visible inside the VM.
+- **Network:** everything on your Mac is blocked except LM Studio's port, plus
+  Orca's hook port when started from Orca. Your local network is blocked too.
+
+## Known limits
+
+- Symlinks created inside the VM in a shared folder are stored as plain
+  files on the Mac (microsandbox issue #2063). This can affect `git` and
+  `npm` in a project folder.
+- File changes made on the Mac may not trigger file watchers inside the VM.
+- microsandbox is beta software, and its options may change between versions.
+
+## Development
+
+```bash
+shellcheck pibox image/pibox-entry test/integration.sh
+```
+
+```bash
+bats test/pibox.bats
+```
+
+```bash
+bash test/integration.sh
+```
+
+The bats tests fake `msb` and need no VM. `test/integration.sh` builds the
+image with Docker, then runs Pi in it against a fake LM Studio server, on
+Linux. Design notes are in [docs/](docs/).
