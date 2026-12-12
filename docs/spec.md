@@ -20,7 +20,7 @@ agent-template/models.json # LM Studio provider
 agent-template/settings.json
 agent-template/extensions/pibox-title.ts  # terminal tab title: session topic + working marker
 agent-template/extensions/subagent/       # pi's subagent example extension, verbatim from the pinned pi
-agent-template/agents/     # starter subagents (scout, planner, reviewer, worker)
+agent-template/agents/     # starter subagents (scout, planner, reviewer, worker; each also -sonnet, -haiku)
 agent-template/prompts/    # subagent workflow prompts (/implement, /scout-and-plan, /implement-and-review)
 test/pibox.bats            # dry-run tests of the launcher (fake msb)
 test/integration.sh        # docker-based test of image + agent template
@@ -158,9 +158,13 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   `subagent` tool; each subagent is a child `pi --mode json -p --no-session`
   in the same VM, inheriting `PI_CODING_AGENT_DIR`). Recopy when bumping
   `PI_VERSION`; `test/integration.sh` fails while they differ.
-- `agents/*.md`: pi's sample agents with the `model:` line removed, so a
-  subagent uses the dispatching session's model (a local-model session stays
-  local). `prompts/*.md`: pi's sample workflow prompts, unchanged.
+- `agents/<type>.md` (scout, planner, reviewer, worker): pi's sample agents
+  with the `model:` line removed, so they use the dispatching session's model
+  (a local-model session stays local). `agents/<type>-sonnet.md` and
+  `<type>-haiku.md`: the same prompt and tools with `model:
+  anthropic/claude-{sonnet,haiku}-5-5`; the descriptions say when to pick each,
+  so the main model chooses a model by choosing an agent (the tool has no
+  model parameter). `prompts/*.md`: pi's sample workflow prompts, unchanged.
   Both are synced like `extensions/`, so they are pibox-owned: users add
   their own agents under other names.
 

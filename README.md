@@ -168,12 +168,19 @@ shared folders and network rules as the session.
 - Workflow commands in `~/.pibox/agent/prompts/`: `/implement <task>`
   (scout, then planner, then worker), `/scout-and-plan <task>`,
   `/implement-and-review <task>`.
-- The starter agents use whichever model the session is using, so a session
-  on a local model keeps its subagents local. To pin a model or change a
-  prompt, copy an agent to a new file with a new `name:` (e.g.
-  `agents/fast-scout.md` with `model: anthropic/claude-haiku-5-5`). pibox
-  overwrites its own `agents/` and `prompts/` files on update, the same way
-  it does `extensions/`.
+- Each agent comes in three versions: `scout` uses the session's own
+  model, `scout-sonnet` runs on Claude Sonnet 5.5, `scout-haiku` on Claude
+  Haiku 5.5 (same for `planner`, `reviewer`, `worker`). The descriptions tell
+  the main model when to use which (Haiku for simple, well-defined tasks,
+  Sonnet for most, the session model when a task needs the strongest), so it
+  picks a model by picking an agent. You can also ask: "use scout-haiku to...".
+- The `-sonnet` and `-haiku` agents always call Anthropic, even from a
+  session on a local model; use the base agents (or say so) to stay local.
+  The workflow commands use the base agents.
+- To pin another model or change a prompt, copy an agent to a new file with
+  a new `name:` (e.g. `agents/scout-qwen.md` with
+  `model: lmstudio/<model-id>`). pibox overwrites its own `agents/` and
+  `prompts/` files on update, the same way it does `extensions/`.
 - Agents in a project's `.pi/agents/` are ignored unless you ask for them,
   and Pi asks for confirmation before it runs them, because they are prompts
   that come with the repository.

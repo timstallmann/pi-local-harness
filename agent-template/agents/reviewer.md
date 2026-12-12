@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Code review specialist for quality and security analysis
+description: Code review specialist for quality and security analysis. Runs on the session's own model. Use it when the task needs the strongest model.
 tools: read, grep, find, ls, bash
 ---
 

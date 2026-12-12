@@ -1,6 +1,6 @@
 ---
 name: planner
-description: Creates implementation plans from context and requirements
+description: Creates implementation plans from context and requirements. Runs on the session's own model. Use it when the task needs the strongest model.
 tools: read, grep, find, ls
 ---
 

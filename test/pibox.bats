@@ -327,8 +327,15 @@ SH
            prompts/implement.md prompts/scout-and-plan.md prompts/implement-and-review.md; do
     [ -f "$A/$f" ]
   done
-  # Starter agents inherit the session's model (no hosted model pinned).
-  ! grep -q '^model:' "$A"/agents/*.md
+  # Base agents inherit the session's model; -sonnet/-haiku variants pin one.
+  for t in scout planner reviewer worker; do
+    ! grep -q '^model:' "$A/agents/$t.md"
+    grep -qx 'model: anthropic/claude-sonnet-5-5' "$A/agents/$t-sonnet.md"
+    grep -qx 'model: anthropic/claude-haiku-5-5' "$A/agents/$t-haiku.md"
+    grep -qx "name: $t-haiku" "$A/agents/$t-haiku.md"
+  done
+  # A ": " inside an unquoted YAML value makes pi skip the agent.
+  ! grep -E '^description: .*: ' "$A"/agents/*.md
 }
 
 @test "auto-update: launch syncs template files; PIBOX_AUTO_UPDATE=0 skips; session diff stays clean" {

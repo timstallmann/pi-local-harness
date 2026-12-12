@@ -1,6 +1,6 @@
 ---
 name: scout
-description: Fast codebase recon that returns compressed context for handoff to other agents
+description: Fast codebase recon that returns compressed context for handoff to other agents. Runs on the session's own model. Use it when the task needs the strongest model.
 tools: read, grep, find, ls, bash
 ---
 
