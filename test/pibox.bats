@@ -612,3 +612,11 @@ SH
   run env LM_STUDIO_API_KEY=k sh -c "$(jq -r '.providers.lmstudio.apiKey | ltrimstr("!")' "$BATS_TEST_DIRNAME/../agent-template/models.json")"
   [ "$output" = k ]
 }
+
+@test "PIBOX_ENV in config adds to the built-in key list instead of replacing it" {
+  printf 'PIBOX_ENV=(MY_TOKEN)\n' > "$PIBOX_CONFIG"
+  export MY_TOKEN=x LM_STUDIO_API_KEY=y
+  pibox
+  has -e MY_TOKEN
+  has -e LM_STUDIO_API_KEY
+}

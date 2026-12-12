@@ -97,9 +97,10 @@ avoids both.
 
 ### Other providers
 
-Export the provider's key in your shell (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
-`GEMINI_API_KEY`, …) and add its name to `PIBOX_ENV` in your config if it is
-not listed. Or sign in with `pibox auth login <provider> --no-browser`.
+Export the provider's key in your shell. pibox always passes
+`LM_STUDIO_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_OAUTH_TOKEN`,
+`OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GEMINI_API_KEY` when they are
+exported. Add any other key's name to `PIBOX_ENV` in your config. Or sign in with `pibox auth login <provider> --no-browser`.
 
 ## Use
 

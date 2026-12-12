@@ -54,7 +54,9 @@ PIBOX_AGENT_DIR="$HOME/.pibox/agent"
 PIBOX_WORKSPACE="$HOME/agent-workspace"
 PIBOX_MEMORY_DIR="$HOME/agent-memory"
 PIBOX_MOUNTS=()
-PIBOX_ENV=(LM_STUDIO_API_KEY ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+# Keys always passed in when exported; PIBOX_ENV in the config adds more names.
+ENV_DEFAULT=(LM_STUDIO_API_KEY ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+PIBOX_ENV=()
 PIBOX_HOST_PORTS=(1234)
 PIBOX_CPUS=4
 PIBOX_RAM=4G
@@ -237,7 +239,7 @@ fi
 a+=(-e "PI_CODING_AGENT_DIR=$AGENT" -e "TERM=${TERM:-xterm-256color}")
 # Terminal identity, so pi detects hyperlink/image/color support inside the VM.
 for n in COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL \
-         ${PIBOX_ENV[@]+"${PIBOX_ENV[@]}"}; do
+         "${ENV_DEFAULT[@]}" ${PIBOX_ENV[@]+"${PIBOX_ENV[@]}"}; do
   if exported "$n"; then a+=(-e "$n"); fi
 done
 

@@ -32,7 +32,8 @@ PIBOX_AGENT_DIR="$HOME/.pibox/agent"      # Pi agent dir (sessions, AGENTS.md, m
 PIBOX_WORKSPACE="$HOME/agent-workspace"   # -> /shared
 PIBOX_MEMORY_DIR="$HOME/agent-memory"     # -> /memory
 PIBOX_MOUNTS=()                           # "HOSTPATH[:ro|rw]" -> /mnt/<basename>; default ro
-PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)  # passed if set
+PIBOX_ENV=()   # extra names; always passed too (when exported): LM_STUDIO_API_KEY
+               # ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
 PIBOX_ORCA_HOOKS=1                        # 0: no Orca hook port/token in the VM
 PIBOX_PROTECT_GIT=1                       # project mode: mount .git/hooks read-only
 PIBOX_HISTORY=1                           # snapshot the agent dir around sessions
