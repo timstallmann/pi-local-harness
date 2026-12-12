@@ -15,7 +15,7 @@ exit "${FAKE_MSB_EXIT:-0}"
 SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
-  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_MAX_CONTEXT LM_STUDIO_API_KEY PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
   for v in $(compgen -e | grep '^ORCA_' || true); do unset "$v"; done
   cd "$HOME"
 }
@@ -346,28 +346,61 @@ SH
   grep -q '^msb load' "$FAKE_MSB_LOG.build"
 }
 
-@test "models: syncs LM Studio ids, keeps settings, skips embeddings" {
+@test "models: /v1 fallback syncs ids, keeps settings, skips embeddings" {
   mkdir -p "$HOME/.pibox/agent"
   cat > "$HOME/.pibox/agent/models.json" <<'J'
 {"providers":{"lmstudio":{"baseUrl":"http://host.microsandbox.internal:1234/v1","api":"openai-completions","apiKey":"lmstudio",
  "models":[{"id":"old-gone"},{"id":"qwen3","contextWindow":65536}]}},"other":1}
 J
+  # Older LM Studio: no /api/v0, only /v1/models.
   cat > "$T/bin/curl" <<'SH'
 #!/usr/bin/env bash
-echo "$@" > "$FAKE_CURL_LOG"
+echo "$@" >> "$FAKE_CURL_LOG"
+case "$*" in *api/v0*) exit 22 ;; esac
 echo '{"data":[{"id":"qwen3"},{"id":"gemma-4"},{"id":"text-embedding-nomic"}]}'
 SH
   chmod +x "$T/bin/curl"
   export FAKE_CURL_LOG="$T/curl.args" PIBOX_LMSTUDIO_URL=http://127.0.0.1:9999
   pibox models
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'lmstudio/qwen3\nlmstudio/gemma-4')" ]
+  [ "$output" = "$(printf 'lmstudio/qwen3  context: 65536\nlmstudio/gemma-4  context: pi default (128K)')" ]
+  grep -q "http://127.0.0.1:9999/api/v0/models" "$FAKE_CURL_LOG"
   grep -q "http://127.0.0.1:9999/v1/models" "$FAKE_CURL_LOG"
   f="$HOME/.pibox/agent/models.json"
   [ "$(jq -c '.providers.lmstudio.models' "$f")" = '[{"id":"qwen3","contextWindow":65536},{"id":"gemma-4"}]' ]
   [ "$(jq -r '.providers.lmstudio.baseUrl' "$f")" = "http://host.microsandbox.internal:1234/v1" ]
   [ "$(jq '.other' "$f")" = 1 ]
   [ ! -e "$FAKE_MSB_LOG" ]
+}
+
+@test "models: /api/v0 records loaded context (capped), vision input, skips embeddings" {
+  mkdir -p "$HOME/.pibox/agent"
+  echo '{"providers":{"lmstudio":{"models":[{"id":"qwen4-35b-a3b-dflash2","contextWindow":32768,"maxTokens":4096}]}}}' \
+    > "$HOME/.pibox/agent/models.json"
+  # Real response shape from LM Studio on the Mac (2026-12-12).
+  cat > "$T/bin/curl" <<'SH'
+#!/usr/bin/env bash
+cat <<'J'
+{"data":[
+ {"id":"qwen/qwen4-35b-a3b","type":"vlm","state":"loaded","max_context_length":1048576,"loaded_context_length":1048576},
+ {"id":"qwen4-35b-a3b-dflash2","type":"llm","state":"not-loaded","max_context_length":1048576,"loaded_context_length":null},
+ {"id":"small","type":"llm","state":"loaded","max_context_length":32768,"loaded_context_length":4096},
+ {"id":"text-embedding-nomic-embed-text-v1.5","type":"embeddings","state":"not-loaded","max_context_length":2048,"loaded_context_length":null}]}
+J
+SH
+  chmod +x "$T/bin/curl"
+  pibox models
+  [ "$status" -eq 0 ]
+  f="$HOME/.pibox/agent/models.json"
+  [ "$(jq -c '.providers.lmstudio.models' "$f")" = '[{"id":"qwen/qwen4-35b-a3b","contextWindow":131072,"input":["text","image"]},{"id":"qwen4-35b-a3b-dflash2","contextWindow":32768,"maxTokens":4096},{"id":"small","contextWindow":4096}]' ]
+  [[ "$output" == *"lmstudio/qwen/qwen4-35b-a3b  context: 131072"* ]]
+  [[ "$output" == *"lmstudio/qwen4-35b-a3b-dflash2  context: 32768  (not loaded; load it and rerun"* ]]
+  [[ "$output" == *"lmstudio/small  context: 4096"* ]]
+  [[ "$output" != *"embed"* ]]
+  PIBOX_MAX_CONTEXT=1048576 pibox models
+  [ "$(jq '.providers.lmstudio.models[0].contextWindow' "$f")" = 1048576 ]
+  PIBOX_MAX_CONTEXT=lots pibox models
+  [ "$status" -ne 0 ]
 }
 
 @test "models: fails cleanly without models.json or LM Studio" {
@@ -552,4 +585,30 @@ C
   cd "$T/wt"
   FAKE_MSB_RUN="echo '[core] fsmonitor = evil' >> '$T/repo/.git/config'" pibox
   [[ "$output" == *"changed $T/repo/.git/config or $T/repo/.git/hooks"* ]]
+}
+
+@test "models: LM Studio API key goes to curl on stdin, never in argv; forwarded to VM" {
+  mkdir -p "$HOME/.pibox/agent" && echo '{}' > "$HOME/.pibox/agent/models.json"
+  cat > "$T/bin/curl" <<'SH'
+#!/usr/bin/env bash
+echo "ARGS $*" >> "$FAKE_CURL_LOG"
+echo "STDIN $(cat)" >> "$FAKE_CURL_LOG"
+echo '{"data":[{"id":"m","type":"llm","state":"loaded","loaded_context_length":8192}]}'
+SH
+  chmod +x "$T/bin/curl"
+  export FAKE_CURL_LOG="$T/curl.log" LM_STUDIO_API_KEY=lms-secret
+  pibox models
+  [ "$status" -eq 0 ]
+  grep -q "^STDIN Authorization: Bearer lms-secret$" "$FAKE_CURL_LOG"
+  ! grep "^ARGS" "$FAKE_CURL_LOG" | grep -q lms-secret
+  pibox
+  has -e LM_STUDIO_API_KEY
+  lacks lms-secret
+}
+
+@test "agent template: LM Studio apiKey falls back to a dummy key" {
+  run sh -c "unset LM_STUDIO_API_KEY; $(jq -r '.providers.lmstudio.apiKey | ltrimstr("!")' "$BATS_TEST_DIRNAME/../agent-template/models.json")"
+  [ "$output" = lm-studio ]
+  run env LM_STUDIO_API_KEY=k sh -c "$(jq -r '.providers.lmstudio.apiKey | ltrimstr("!")' "$BATS_TEST_DIRNAME/../agent-template/models.json")"
+  [ "$output" = k ]
 }

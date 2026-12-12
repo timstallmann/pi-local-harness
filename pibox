@@ -54,7 +54,7 @@ PIBOX_AGENT_DIR="$HOME/.pibox/agent"
 PIBOX_WORKSPACE="$HOME/agent-workspace"
 PIBOX_MEMORY_DIR="$HOME/agent-memory"
 PIBOX_MOUNTS=()
-PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+PIBOX_ENV=(LM_STUDIO_API_KEY ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
 PIBOX_HOST_PORTS=(1234)
 PIBOX_CPUS=4
 PIBOX_RAM=4G
@@ -152,18 +152,32 @@ fi
 
 if [ "$CMD" = models ]; then
   # Replace the lmstudio provider's model list with what LM Studio serves now,
-  # keeping per-model settings for ids already listed. Skips embedding models.
+  # keeping per-model settings for ids already listed. Uses LM Studio's
+  # /api/v0/models (type, loaded context length), else plain /v1/models.
+  # Loaded models get contextWindow = loaded context, capped at
+  # PIBOX_MAX_CONTEXT so pi compacts long sessions; vision models accept images.
   f=$AGENT/models.json url=${PIBOX_LMSTUDIO_URL:-http://127.0.0.1:1234}
+  cap=${PIBOX_MAX_CONTEXT:-131072}
+  case $cap in ''|*[!0-9]*) die "PIBOX_MAX_CONTEXT must be a number: $cap" ;; esac
   [ -f "$f" ] || die "no $f; run 'pibox init' first"
-  list=$(curl -fsS "$url/v1/models") || die "LM Studio not reachable at $url"
+  # LM Studio's API key (if set) goes to curl on stdin, not argv (ps shows argv).
+  lms() { printf 'Authorization: Bearer %s\n' "${LM_STUDIO_API_KEY:-lm-studio}" | curl -fsS -H @- "$url$1"; }
+  list=$(lms /api/v0/models 2>/dev/null || lms /v1/models) ||
+    die "LM Studio not reachable at $url (if it requires an API key, export LM_STUDIO_API_KEY)"
   tmp=$(mktemp "$f.XXXXXX")
-  if ! jq --argjson m "$list" '
-    [$m.data[].id | select(test("embed"; "i") | not)] as $ids
+  if ! jq --argjson m "$list" --argjson cap "$cap" '
+    [$m.data[] | select((.type // "") != "embeddings" and (.id | test("embed"; "i") | not))] as $ms
     | (.providers.lmstudio.models // []) as $old
-    | .providers.lmstudio.models = [$ids[] as $id | ($old | map(select(.id == $id)) | .[0]) // {id: $id}]
+    | .providers.lmstudio.models = [$ms[] as $x
+        | (($old | map(select(.id == $x.id)) | .[0]) // {id: $x.id})
+        | if $x.loaded_context_length then .contextWindow = ([$x.loaded_context_length, $cap] | min) else . end
+        | if $x.type == "vlm" then .input = ["text", "image"] else . end]
   ' "$f" >"$tmp"; then rm -f "$tmp"; die "could not update $f"; fi
   mv "$tmp" "$f"
-  jq -r '.providers.lmstudio.models[].id | "lmstudio/" + .' "$f"
+  jq -r --argjson m "$list" '.providers.lmstudio.models[] | .id as $id
+    | ($m.data[] | select(.id == $id) | .state // "") as $st
+    | "lmstudio/\(.id)  context: \(.contextWindow // "pi default (128K)")"
+      + (if $st == "not-loaded" then "  (not loaded; load it and rerun to record its context)" else "" end)' "$f"
   exit 0
 fi
 

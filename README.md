@@ -64,8 +64,19 @@ pibox models
 ```
 
 This writes LM Studio's current models into `~/.pibox/agent/models.json`.
-Run it again whenever you add a model. Settings you add to a model there by
-hand, such as `contextWindow`, are kept.
+For each loaded model it records the context length LM Studio loaded it
+with, capped at 128K (`PIBOX_MAX_CONTEXT` changes the cap), so Pi compacts
+long sessions before LM Studio runs out of room. Vision models get image
+input. Run it again whenever you add a model or change a context length.
+Other settings you add to a model by hand are kept.
+
+Load models with a generous context length (32K or more). With a small one,
+LM Studio silently drops the middle of the conversation, and the model
+forgets what it has read.
+
+If you turned on LM Studio's API key requirement, export the key as
+`LM_STUDIO_API_KEY` in your shell. pibox passes it into the VM, Pi sends
+it, and `pibox models` uses it too. Without it, Pi sends a dummy key.
 
 ### Claude
 

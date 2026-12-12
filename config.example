@@ -20,9 +20,11 @@ PIBOX_MEMORY_DIR="$HOME/agent-memory"
 PIBOX_MOUNTS=()
 
 # Host env vars passed into the sandbox by name, only if exported on the host.
+# LM_STUDIO_API_KEY: LM Studio's server key, if you turned on its API key
+# requirement (the agent template sends it; `pibox models` uses it too).
 # ANTHROPIC_OAUTH_TOKEN: a `claude setup-token` token, as an alternative to
 # `pibox auth login anthropic --no-browser` (which stores OAuth in the agent dir).
-PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
+PIBOX_ENV=(LM_STUDIO_API_KEY ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)
 
 # Host 127.0.0.1 ports the guest may reach as host.microsandbox.internal:PORT
 # (1234 = LM Studio). Everything else on the host/LAN stays blocked.
@@ -43,6 +45,11 @@ PIBOX_PROTECT_GIT=1
 # `pibox history -p`. Set PIBOX_HISTORY=0 to turn this off.
 # PIBOX_HISTORY=1
 # PIBOX_HISTORY_DIR="$HOME/.pibox/history.git"
+
+# `pibox models`: cap on the context window recorded for LM Studio models.
+# pi compacts the conversation when it nears this, which keeps local models
+# fast. Raise it to use more of a model's loaded context.
+# PIBOX_MAX_CONTEXT=131072
 
 # Sandbox resources.
 PIBOX_CPUS=4

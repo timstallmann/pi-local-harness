@@ -5,7 +5,7 @@
       "name": "LM Studio (host)",
       "baseUrl": "http://host.microsandbox.internal:1234/v1",
       "api": "openai-completions",
-      "apiKey": "lm-studio",
+      "apiKey": "!echo \"${LM_STUDIO_API_KEY:-lm-studio}\"",
       "compat": {
         "maxTokensField": "max_tokens",
         "supportsStore": false
