@@ -7,10 +7,10 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd -P)
 PIBOX="$REPO/pibox"
-T=$(mktemp -d "${TMPDIR:-/tmp}/pibox-smoke.XXXXXX")
+T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/pibox-smoke.XXXXXX")" && pwd -P)
 pids=()
 cleanup() {
-  for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done
   rm -rf "$T"
 }
 trap cleanup EXIT

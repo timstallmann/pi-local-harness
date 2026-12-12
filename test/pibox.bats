@@ -438,3 +438,19 @@ hfiles() { git --git-dir="$HOME/.pibox/history.git" show --name-only --format= "
   [ "$status" -eq 5 ]
   [[ "$output" == *"changed the agent dir"* ]]
 }
+
+@test "mounts use resolved host paths; guest paths stay as configured" {
+  mkdir -p "$T/real/ws" "$T/real/proj" "$T/real/extra"
+  ln -s "$T/real" "$T/link"
+  cat > "$PIBOX_CONFIG" <<C
+PIBOX_WORKSPACE="$T/link/ws"
+PIBOX_MOUNTS=("$T/link/extra")
+C
+  cd "$T/link/proj"
+  pibox
+  [ "$status" -eq 0 ]
+  has --mount-dir "$T/real/ws:/shared:rw"
+  has --mount-dir "$T/real/extra:/mnt/extra:ro"
+  has --mount-dir "$T/real/proj:$T/link/proj:rw"
+  has -w "$T/link/proj"
+}

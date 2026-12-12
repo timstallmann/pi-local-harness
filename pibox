@@ -163,8 +163,11 @@ fi
 
 # --- run / shell ---
 [ "$DRY" = 1 ] || mkdir -p "$AGENT" "$WS" "$MEM"
+# Host side of every mount is the resolved path: msb refuses paths through a
+# symlink (e.g. /var -> /private/var on macOS). Guest paths stay as configured.
 a=(run --pull never -c "$PIBOX_CPUS" -m "$PIBOX_RAM" --detach-keys "ctrl-^,ctrl-^" -H pibox
-   --mount-dir "$AGENT:$AGENT:rw" --mount-dir "$WS:/shared:rw" --mount-dir "$MEM:/memory:rw")
+   --mount-dir "$(real "$AGENT"):$AGENT:rw" --mount-dir "$(real "$WS"):/shared:rw"
+   --mount-dir "$(real "$MEM"):/memory:rw")
 
 for m in ${PIBOX_MOUNTS[@]+"${PIBOX_MOUNTS[@]}"}; do
   p=$m mode=ro
@@ -172,7 +175,7 @@ for m in ${PIBOX_MOUNTS[@]+"${PIBOX_MOUNTS[@]}"}; do
   p=$(expand "$p")
   [ -d "$p" ] || die "extra mount not found: $p"
   if badpath "$p"; then die "extra mount must not contain , : or ; (msb cannot mount it): $p"; fi
-  a+=(--mount-dir "$p:/mnt/$(basename "$p"):$mode")
+  a+=(--mount-dir "$(real "$p"):/mnt/$(basename "$p"):$mode")
 done
 
 # Project mode: mount $PWD at the same path, except in the workspace (no
@@ -190,7 +193,7 @@ if [ "$PROJECT" = 1 ]; then
 fi
 case $PROJECT in
   ws) a+=(-w "/shared${here#"$ws"}") ;;
-  1) a+=(--mount-dir "$PWD:$PWD:rw" -w "$PWD") ;;
+  1) a+=(--mount-dir "$here:$PWD:rw" -w "$PWD") ;;
   *) a+=(-w /shared) ;;
 esac
 
