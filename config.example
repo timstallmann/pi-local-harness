@@ -33,6 +33,11 @@ PIBOX_ENV=()
 # (1234 = LM Studio). Everything else on the host/LAN stays blocked.
 PIBOX_HOST_PORTS=(1234)
 
+# Refresh the template's extensions/ (and other subfolders) in the agent dir
+# on every launch, overwriting local edits to those files (they stay in
+# `pibox history`). 0 = only when you run `pibox update`.
+PIBOX_AUTO_UPDATE=1
+
 # Project mode: mount the project's .git/hooks read-only (git runs hooks on
 # your Mac). .git/config stays writable, so pibox warns if a session changes
 # it. Set 0 to allow hook changes from the VM.

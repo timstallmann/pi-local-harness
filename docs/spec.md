@@ -34,6 +34,7 @@ PIBOX_MEMORY_DIR="$HOME/agent-memory"     # -> /memory
 PIBOX_MOUNTS=()                           # "HOSTPATH[:ro|rw]" -> /mnt/<basename>; default ro
 PIBOX_ENV=()   # extra names; always passed too (when exported): LM_STUDIO_API_KEY
                # ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+PIBOX_AUTO_UPDATE=1                        # sync template subfolders (extensions/...) into the agent dir each launch
 PIBOX_PROTECT_GIT=1                       # project mode: mount .git/hooks read-only
 PIBOX_HISTORY=1                           # snapshot the agent dir around sessions
 PIBOX_HISTORY_DIR="$HOME/.pibox/history.git"

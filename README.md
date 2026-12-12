@@ -146,9 +146,11 @@ marker. It rechecks the topic on the 3rd prompt and every 5th after, and
 retitles if the session has drifted; a name you set with `/name` (or a
 resumed session's existing name) is never changed. `PIBOX_TITLE_MODEL=provider/id` picks another model, `off` skips the
 call; add it to `PIBOX_ENV` in your pibox config to pass it into the VM. `pibox init` copies it only into a fresh
-agent dir; to add it to an existing one:
-
-    cp agent-template/extensions/pibox-title.ts ~/.pibox/agent/extensions/
+agent dir. Run `pibox update` (or just launch: `PIBOX_AUTO_UPDATE=1` is the
+default) to copy new or changed files from the template's subfolders such as
+`extensions/` into `~/.pibox/agent`. That overwrites local edits to those
+files (recoverable via `pibox history -p`); top-level files like `AGENTS.md`
+are never touched. Set `PIBOX_AUTO_UPDATE=0` to only update on request.
 
 ## Security model
 

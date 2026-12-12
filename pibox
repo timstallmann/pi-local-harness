@@ -12,6 +12,7 @@ Commands:
   (default)   run pi in a fresh ephemeral sandbox; all args go to pi
   shell       bash in a fresh sandbox with the same mounts
   init        create host dirs, copy agent template and config (no overwrite)
+  update      sync the template's extensions/ etc. into the agent dir (overwrites)
   build       build the image (docker, else Apple container) and msb load it
   models      list LM Studio's models into the agent dir's models.json
   history     log of changes to the agent dir (git log args, e.g. -p)
@@ -88,7 +89,7 @@ while [ $# -gt 0 ]; do
 done
 CMD=run
 case ${1:-} in
-  shell|init|build|models|history) CMD=$1; shift ;;
+  shell|init|update|build|models|history) CMD=$1; shift ;;
   help|-h|--help) usage; exit 0 ;;
 esac
 
@@ -144,6 +145,34 @@ snapshot() {
     hgit -c user.name=pibox -c user.email=pibox@localhost -c commit.gpgsign=false \
       commit -q -m "$1"; } 2>/dev/null || true
 }
+
+# sync_template: copy template files in subfolders (extensions/, skills/, ...)
+# into the agent dir: add new ones, overwrite changed ones, delete nothing.
+# Top-level files (AGENTS.md, settings.json, models.json) are yours and never
+# touched. Prints one "added|updated PATH" line per file; sets SYNCED to the count.
+sync_template() {
+  local tpl=${PIBOX_TEMPLATE_DIR:-$REPO/agent-template} f rel st
+  SYNCED=0
+  [ -d "$tpl" ] || return 0
+  while IFS= read -r f; do
+    rel=${f#"$tpl"/}
+    if [ ! -e "$AGENT/$rel" ]; then st=added
+    elif cmp -s "$f" "$AGENT/$rel"; then continue
+    else st=updated; fi
+    mkdir -p "$(dirname "$AGENT/$rel")" && cp "$f" "$AGENT/$rel"
+    echo "$st $AGENT/$rel"; SYNCED=$((SYNCED + 1))
+  done < <(find "$tpl" -mindepth 2 -type f | sort)
+}
+
+if [ "$CMD" = update ]; then
+  [ -d "${PIBOX_TEMPLATE_DIR:-$REPO/agent-template}" ] || die "agent template not found"
+  mkdir -p "$AGENT"
+  snapshot "before pibox update: changes made outside pibox (you)" >/dev/null
+  sync_template
+  if [ "$SYNCED" = 0 ]; then echo "up to date"
+  else snapshot "pibox update" >/dev/null; echo "(previous versions: 'pibox history -p -1')"; fi
+  exit 0
+fi
 
 if [ "$CMD" = history ]; then
   [ -d "$HIST" ] || die "no history yet at $HIST"
@@ -274,6 +303,15 @@ if [ "${PIBOX_MSB_VERSION_CHECK:-1}" = 1 ]; then
 fi
 fp0=$(gitfp)
 snapshot "before session: changes made outside pibox (you)" >/dev/null
+# Refresh pibox-owned template files (extensions etc.) so sessions start current
+# and a session's tampering with them doesn't carry over. PIBOX_AUTO_UPDATE=0 skips.
+if [ "${PIBOX_AUTO_UPDATE:-1}" = 1 ]; then
+  upd=$(sync_template)
+  if [ -n "$upd" ]; then
+    snapshot "pibox auto-update" >/dev/null
+    printf '%s\n' "$upd" | sed 's/^/pibox: /' >&2
+  fi
+fi
 rc=0
 # A closed terminal (SIGHUP) or Ctrl-C reaches msb as well; don't die before the
 # after-session checks below. (SIGTERM to pibox alone still skips them.)

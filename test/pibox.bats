@@ -16,6 +16,7 @@ SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
   unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_MAX_CONTEXT LM_STUDIO_API_KEY PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  export PIBOX_AUTO_UPDATE=0 # tests that want it set it themselves
   cd "$HOME"
 }
 
@@ -299,6 +300,38 @@ SH
   grep -q '^docker build --platform linux/arm64 -t pibox:latest .*/image$' "$FAKE_MSB_LOG.build"
   grep -q '^docker save pibox:latest' "$FAKE_MSB_LOG.build"
   grep -q '^msb load' "$FAKE_MSB_LOG.build"
+}
+
+@test "update: adds/overwrites template subfolder files, never top-level ones" {
+  tpl="$T/tpl"; mkdir -p "$tpl/extensions" "$HOME/.pibox/agent/extensions"
+  echo new > "$tpl/extensions/a.ts"; echo v2 > "$tpl/extensions/b.ts"; echo tplmd > "$tpl/AGENTS.md"
+  echo mine > "$HOME/.pibox/agent/AGENTS.md"; echo v1 > "$HOME/.pibox/agent/extensions/b.ts"
+  echo keep > "$HOME/.pibox/agent/extensions/orca-x.ts"
+  PIBOX_TEMPLATE_DIR="$tpl" pibox update
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"added $HOME/.pibox/agent/extensions/a.ts"* ]]
+  [[ "$output" == *"updated $HOME/.pibox/agent/extensions/b.ts"* ]]
+  [ "$(cat "$HOME/.pibox/agent/extensions/b.ts")" = v2 ]
+  [ "$(cat "$HOME/.pibox/agent/AGENTS.md")" = mine ]
+  [ -e "$HOME/.pibox/agent/extensions/orca-x.ts" ]
+  PIBOX_TEMPLATE_DIR="$tpl" pibox update
+  [ "$output" = "up to date" ]
+}
+
+@test "auto-update: launch syncs template files; PIBOX_AUTO_UPDATE=0 skips; session diff stays clean" {
+  tpl="$T/tpl"; mkdir -p "$tpl/extensions"; echo v2 > "$tpl/extensions/a.ts"
+  export PIBOX_TEMPLATE_DIR="$tpl" PIBOX_AUTO_UPDATE=1
+  pibox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pibox: added $HOME/.pibox/agent/extensions/a.ts"* ]]
+  [[ "$output" != *"this session changed the agent dir"* ]]
+  [ "$(cat "$HOME/.pibox/agent/extensions/a.ts")" = v2 ]
+  echo v3 > "$tpl/extensions/a.ts"; echo 'PIBOX_AUTO_UPDATE=0' > "$PIBOX_CONFIG"
+  pibox
+  [ "$(cat "$HOME/.pibox/agent/extensions/a.ts")" = v2 ]
+  rm "$PIBOX_CONFIG"
+  PIBOX_DRY_RUN=1 pibox
+  [ "$(cat "$HOME/.pibox/agent/extensions/a.ts")" = v2 ]
 }
 
 @test "models: /v1 fallback syncs ids, keeps settings, skips embeddings" {
