@@ -14,6 +14,7 @@ Commands:
   init        create host dirs, copy agent template and config (no overwrite)
   build       build the image (docker, else Apple container) and msb load it
   models      list LM Studio's models into the agent dir's models.json
+  history     log of changes to the agent dir (git log args, e.g. -p)
   help, -h    this help
 
 Flags (before the command):
@@ -85,7 +86,7 @@ while [ $# -gt 0 ]; do
 done
 CMD=run
 case ${1:-} in
-  shell|init|build|models) CMD=$1; shift ;;
+  shell|init|build|models|history) CMD=$1; shift ;;
   help|-h|--help) usage; exit 0 ;;
 esac
 
@@ -117,6 +118,30 @@ if [ "$CMD" = build ]; then
     die "need docker or Apple container to build the image"
   fi
   exit 0
+fi
+
+# Agent-dir history: a git repo kept outside the agent dir (never mounted), so
+# sessions can't rewrite it. Snapshots run before and after each session.
+HIST=$(expand "${PIBOX_HISTORY_DIR:-$HOME/.pibox/history.git}")
+hgit() { git --git-dir="$HIST" --work-tree="$AGENT" "$@"; }
+# snapshot MSG: commit agent-dir changes; print changed paths. Never fails the run.
+snapshot() {
+  [ "${PIBOX_HISTORY:-1}" = 1 ] && command -v git >/dev/null 2>&1 || return 0
+  if [ ! -d "$HIST" ]; then
+    hgit init -q || return 0
+    printf '%s\n' /sessions/ /auth.json /oauth.json '*.lock' /models-store.json \
+      /npm/ /git/ /node_modules/ /tools/ /mcp.log /crashes.json .git >"$HIST/info/exclude"
+  fi
+  { hgit add -A && ! hgit diff --cached --quiet &&
+    hgit diff --cached --name-only &&
+    hgit -c user.name=pibox -c user.email=pibox@localhost -c commit.gpgsign=false \
+      commit -q -m "$1"; } 2>/dev/null || true
+}
+
+if [ "$CMD" = history ]; then
+  [ -d "$HIST" ] || die "no history yet at $HIST"
+  hgit log --stat "$@"
+  exit
 fi
 
 if [ "$CMD" = models ]; then
@@ -206,4 +231,13 @@ if [ "$DRY" = 1 ]; then
   printf '%q\n' msb "${a[@]}"
   exit 0
 fi
-exec msb "${a[@]}"
+snapshot "before session: changes made outside pibox (you, Orca)" >/dev/null
+rc=0
+msb "${a[@]}" || rc=$?
+changed=$(snapshot "session $(date '+%Y-%m-%d %H:%M') in $PWD")
+if [ -n "$changed" ]; then
+  echo "pibox: this session changed the agent dir ($AGENT):" >&2
+  printf '%s\n' "$changed" | sed 's/^/  /' >&2
+  echo "pibox: review with 'pibox history -p -1'" >&2
+fi
+exit "$rc"

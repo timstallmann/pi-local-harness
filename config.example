@@ -33,6 +33,12 @@ PIBOX_HOST_PORTS=(1234)
 # only (ORCA_PANE_KEY etc. are still forwarded).
 PIBOX_ORCA_HOOKS=1
 
+# History of the agent dir: pibox commits it before and after each session,
+# in a git repo outside the agent dir that no VM can reach. Review it with
+# `pibox history -p`. Set PIBOX_HISTORY=0 to turn this off.
+# PIBOX_HISTORY=1
+# PIBOX_HISTORY_DIR="$HOME/.pibox/history.git"
+
 # Sandbox resources.
 PIBOX_CPUS=4
 PIBOX_RAM=4G

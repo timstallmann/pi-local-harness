@@ -9,11 +9,12 @@ setup() {
   cat > "$T/bin/msb" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$FAKE_MSB_LOG"
+if [ -n "${FAKE_MSB_RUN:-}" ]; then sh -c "$FAKE_MSB_RUN"; fi
 exit "${FAKE_MSB_EXIT:-0}"
 SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
-  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL COLORTERM ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN COLORTERM ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
   for v in $(compgen -e | grep '^ORCA_' || true); do unset "$v"; done
   cd "$HOME"
 }
@@ -384,4 +385,56 @@ SH
   ANTHROPIC_OAUTH_TOKEN=sk-ant-oat-secret pibox
   has -e ANTHROPIC_OAUTH_TOKEN
   lacks sk-ant-oat-secret
+}
+
+# History helpers: git log of the agent-dir history repo.
+hlog() { git --git-dir="$HOME/.pibox/history.git" log --format=%s; }
+hfiles() { git --git-dir="$HOME/.pibox/history.git" show --name-only --format= "${1:-HEAD}"; }
+
+@test "history: session edits are committed separately and reported" {
+  mkdir -p "$HOME/.pibox/agent" && echo base > "$HOME/.pibox/agent/AGENTS.md"
+  A="$HOME/.pibox/agent"
+  FAKE_MSB_RUN="echo planted > '$A/AGENTS.md'; mkdir -p '$A/extensions' '$A/sessions'; echo x > '$A/extensions/evil.ts'; echo s > '$A/sessions/s.jsonl'; echo t > '$A/auth.json'" pibox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"this session changed the agent dir"* ]]
+  [[ "$output" == *"AGENTS.md"* ]] && [[ "$output" == *"extensions/evil.ts"* ]]
+  [[ "$output" != *"auth.json"* ]] && [[ "$output" != *"sessions/"* ]]
+  [ "$(hlog | wc -l)" -eq 2 ]
+  [[ "$(hlog | head -n1)" == "session "* ]]
+  [[ "$(hlog | tail -n1)" == "before session"* ]]
+  [ "$(hfiles HEAD | sort | tr '\n' ' ')" = "AGENTS.md extensions/evil.ts " ]
+  [ ! -e "$A/.git" ]
+}
+
+@test "history: edits between sessions land in the before-session snapshot" {
+  mkdir -p "$HOME/.pibox/agent" && echo base > "$HOME/.pibox/agent/AGENTS.md"
+  pibox
+  [ "$(hlog | wc -l)" -eq 1 ]
+  [[ "$output" != *"changed the agent dir"* ]]
+  echo edited > "$HOME/.pibox/agent/AGENTS.md"
+  pibox
+  [ "$(hlog | wc -l)" -eq 2 ]
+  [[ "$(hlog | head -n1)" == "before session"* ]]
+  [[ "$output" != *"changed the agent dir"* ]]
+}
+
+@test "history: command shows the log; errors before any history" {
+  pibox history
+  [ "$status" -ne 0 ]
+  mkdir -p "$HOME/.pibox/agent" && echo base > "$HOME/.pibox/agent/AGENTS.md"
+  pibox
+  pibox history
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"AGENTS.md"* ]]
+}
+
+@test "history: PIBOX_HISTORY=0 and --dry-run make no snapshots; exit code kept" {
+  mkdir -p "$HOME/.pibox/agent" && echo base > "$HOME/.pibox/agent/AGENTS.md"
+  PIBOX_HISTORY=0 pibox
+  [ ! -d "$HOME/.pibox/history.git" ]
+  pibox --dry-run
+  [ ! -d "$HOME/.pibox/history.git" ]
+  FAKE_MSB_EXIT=5 FAKE_MSB_RUN="echo x > '$HOME/.pibox/agent/AGENTS.md'" pibox
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"changed the agent dir"* ]]
 }

@@ -55,6 +55,13 @@ Config path overridable with `PIBOX_CONFIG`. Missing config → built-in default
 - `pibox models` — query LM Studio on the host (`PIBOX_LMSTUDIO_URL`, default
   `http://127.0.0.1:1234`) and replace the `lmstudio` model list in the agent
   dir's `models.json`, keeping per-model settings; skips embedding models.
+- `pibox history [git log args]` — log of agent-dir changes.
+- **Agent-dir history:** before and after each run, commit the agent dir into
+  a git dir outside it (`PIBOX_HISTORY_DIR`, default
+  `~/.pibox/history.git`, never mounted). Exclude sessions, `auth.json`,
+  `oauth.json`, locks, caches, installed packages and logs. After a session,
+  list changed files on stderr. `PIBOX_HISTORY=0` disables. pibox stays
+  running during the session (no `exec`) so it can take the second snapshot.
 - `--dry-run` as the first arg (or `PIBOX_DRY_RUN=1`): print the `msb run`
   command (one arg per line, shell-quoted) instead of executing it.
 

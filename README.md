@@ -105,6 +105,7 @@ anything outside the shared folders goes with it.
 - `Ctrl+P` switches models. The list is `enabledModels` in `~/.pibox/agent/settings.json`.
 - `pibox shell` opens bash in a fresh VM with the same folders, for debugging.
 - `pibox --dry-run` prints the `msb` command instead of running it.
+- `pibox history` lists changes to the Pi config folder (`pibox history -p` shows diffs). See below.
 
 ### Shared instructions and memory
 
@@ -141,6 +142,14 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
   add-ons. A compromised session could change these, and the change would
   carry into later sessions. Pi needs this folder writable to save sessions
   and refresh sign-ins. Don't run Pi directly on your Mac with this folder.
+- **Config history:** pibox commits the Pi config folder before and after
+  every session. The history is kept in `~/.pibox/history.git`, which no VM
+  can reach. When a session changes anything (instructions, settings,
+  models, add-ons), pibox lists the files as Pi exits. `pibox history -p`
+  shows exactly what changed. Session logs and sign-in tokens aren't tracked.
+  With several sessions running at once, one session's snapshot can include
+  another's changes. If pibox is killed before it can snapshot, the next
+  session's "before" snapshot records the changes instead.
 - **API keys you pass in** are visible inside the VM.
 - **Network:** everything on your Mac is blocked except LM Studio's port, plus
   Orca's hook port when started from Orca. Your local network is blocked too.
