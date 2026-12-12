@@ -139,8 +139,11 @@ the title to `π - <session name> - <project>`; `/name` or `--name` sets the
 name.
 
 `agent-template/extensions/pibox-title.ts` improves on that: it names an
-unnamed session from your first prompt and puts the topic first, with a
-working (⠋) / finished (●) marker. `pibox init` copies it only into a fresh
+unnamed session after your first prompt (first words at once, then a short
+LLM-written topic from Haiku, or the session's own model if it isn't an
+Anthropic one) and puts the topic first, with a working (⠋) / finished (●)
+marker. `PIBOX_TITLE_MODEL=provider/id` picks another model, `off` skips the
+call; add it to `PIBOX_ENV` in your pibox config to pass it into the VM. `pibox init` copies it only into a fresh
 agent dir; to add it to an existing one:
 
     cp agent-template/extensions/pibox-title.ts ~/.pibox/agent/extensions/
