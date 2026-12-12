@@ -14,7 +14,7 @@ exit "${FAKE_MSB_EXIT:-0}"
 SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
-  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN COLORTERM ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
   for v in $(compgen -e | grep '^ORCA_' || true); do unset "$v"; done
   cd "$HOME"
 }
@@ -453,4 +453,11 @@ C
   has --mount-dir "$T/real/extra:/mnt/extra:ro"
   has --mount-dir "$T/real/proj:$T/link/proj:rw"
   has -w "$T/link/proj"
+}
+
+@test "terminal identity vars forwarded when set" {
+  TERM_PROGRAM=orca ORCA_IMAGE_PROTOCOL=kitty pibox
+  has -e TERM_PROGRAM
+  has -e ORCA_IMAGE_PROTOCOL
+  lacks LC_TERMINAL
 }
