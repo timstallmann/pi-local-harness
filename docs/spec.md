@@ -6,8 +6,7 @@ status: v1 implementation spec
 # pibox v1 spec
 
 Everything here is small on purpose. If something needs more than a few lines,
-stop and reconsider. See `design.md` for rationale, `microsandbox.md` and
-`orca.md` for tool details.
+stop and reconsider. See `design.md` for rationale, and `microsandbox.md` for tool details.
 
 ## Repo layout
 
@@ -15,10 +14,11 @@ stop and reconsider. See `design.md` for rationale, `microsandbox.md` and
 pibox                      # launcher (bash; keep it readable, bash 3.2, shellcheck-clean)
 config.example             # sourced bash config, copied to ~/.config/pibox/config
 image/Dockerfile           # node:24-bookworm-slim + tools + pi (pinned)
-image/pibox-entry          # guest entrypoint: optional Orca hook relay, then exec pi
+image/pibox-entry          # guest entrypoint: exec pi
 agent-template/AGENTS.md   # shared instructions + memory conventions
 agent-template/models.json # LM Studio provider
 agent-template/settings.json
+agent-template/extensions/pibox-title.ts  # terminal tab title: session topic + working marker
 test/pibox.bats            # dry-run tests of the launcher (fake msb)
 test/integration.sh        # docker-based test of image + agent template
 README.md
@@ -34,7 +34,6 @@ PIBOX_MEMORY_DIR="$HOME/agent-memory"     # -> /memory
 PIBOX_MOUNTS=()                           # "HOSTPATH[:ro|rw]" -> /mnt/<basename>; default ro
 PIBOX_ENV=()   # extra names; always passed too (when exported): LM_STUDIO_API_KEY
                # ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
-PIBOX_ORCA_HOOKS=1                        # 0: no Orca hook port/token in the VM
 PIBOX_PROTECT_GIT=1                       # project mode: mount .git/hooks read-only
 PIBOX_HISTORY=1                           # snapshot the agent dir around sessions
 PIBOX_HISTORY_DIR="$HOME/.pibox/history.git"
@@ -85,7 +84,6 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
   -e PI_CODING_AGENT_DIR=$PIBOX_AGENT_DIR \
   -e TERM=$TERM [-e COLORTERM] \
   [-e NAME ... for each PIBOX_ENV name that is set on the host]   # bare -e errors if unset
-  [-e ORCA_... see Orca section] \
   --net-rule "allow@host:tcp:<p>,...,allow@dns,allow@public" \
   [PIBOX_MSB_ARGS...] \
   $PIBOX_IMAGE -- [pi args...]
@@ -93,7 +91,7 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
 
 - The agent dir is mounted at the **same absolute path** and
   `PI_CODING_AGENT_DIR` points there, so session file paths are valid on the
-  host too (needed by Orca resume/history).
+  host too (so resume/history work on both sides).
 - **Project mode:** mount `$PWD` at the same absolute path rw and use it as
   workdir, unless it is protected: `/`, `$HOME`, an ancestor of `$HOME`,
   `~/Library/**`, any dot-dir in `$HOME` (`~/.ssh`, `~/.pibox`, …), or the
@@ -110,7 +108,7 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
   series (`MSB_TESTED` in `pibox`, 0.8) pibox warns but continues.
 - **Signals:** HUP and INT are trapped while msb runs so the after-session
   steps still happen. SIGTERM sent to pibox alone is not handled.
-- Ports (`PIBOX_HOST_PORTS`, `ORCA_AGENT_HOOK_PORT`) must be 1–65535.
+- Ports (`PIBOX_HOST_PORTS`) must be 1–65535.
 - Env vars are forwarded only if exported on the host.
 - Always include `allow@dns,allow@public` in `--net-rule` (any rule replaces defaults).
 - Missing host dirs for workspace/memory/agent dir: create them (mkdir -p). Missing
@@ -121,34 +119,16 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
 - macOS bash is 3.2: no associative arrays, no `mapfile`, no `${var,,}`.
   Must pass shellcheck.
 
-## Orca integration (terminal mode)
+## Terminal tabs
 
-Always forward, when set: `ORCA_PANE_KEY ORCA_TAB_ID ORCA_WORKTREE_ID
-ORCA_AGENT_LAUNCH_TOKEN ORCA_PI_PREFILL ORCA_PI_SOURCE_AGENT_DIR`.
-
-If `ORCA_AGENT_HOOK_PORT` is set and valid and `PIBOX_ORCA_HOOKS=1` (default):
-
-- forward every `ORCA_AGENT_HOOK_*` variable **except
-  `ORCA_AGENT_HOOK_ENDPOINT`**;
-- add `allow@host:tcp:$ORCA_AGENT_HOOK_PORT` to the net rule.
-
-The endpoint file is deliberately not mounted: its directory holds every
-Orca pane's status data, and the extension falls back to env without it.
-
-Guest side, `pibox-entry`: if `ORCA_AGENT_HOOK_PORT` is set, start
-`socat TCP-LISTEN:$PORT,bind=127.0.0.1,fork,reuseaddr TCP:host.microsandbox.internal:$PORT`
-in the background, then `exec pi "$@"`. Orca's extension hardcodes
-`http://127.0.0.1:$PORT`, which this relay carries to the host.
-
-Without the hook port, Orca still gets coarse status from pi's terminal title
-(needs only `ORCA_PANE_KEY`).
-
-Known v1 limits: Orca restart changes the hook port (restart the pane);
-structured-chat (`--mode rpc`) mode is not supported yet.
+Pi itself sets the terminal title (`π - <session name> - <project>`), which
+any tabbed terminal shows; the title passes through the VM's PTY unchanged.
+`agent-template/extensions/pibox-title.ts` names unnamed sessions from the
+first prompt and adds a working/finished marker. No launcher support needed.
 
 ## Image
 
-`node:24-bookworm-slim`; apt: `bash ca-certificates git ripgrep socat curl
+`node:24-bookworm-slim`; apt: `bash ca-certificates git ripgrep curl
 python3 less procps openssh-client jq`; `npm install -g --ignore-scripts
 @earendil-works/pi-coding-agent@${PI_VERSION}` (ARG, pinned to a concrete
 version, currently 1.9.1). Runs as root. `ENTRYPOINT ["/usr/local/bin/pibox-entry"]`.
@@ -175,7 +155,7 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
 - `shellcheck pibox image/pibox-entry test/integration.sh`
 - `bats test/` — fake `msb` on PATH (or `--dry-run`) asserts the constructed
   args: mounts, same-path agent dir, project mode on/off, env forwarding
-  only for exported vars, Orca vars + port (no endpoint), protected cwds,
+  only for exported vars, protected cwds,
   bad ports and path characters, net-rule always has
   `allow@dns,allow@public`, extra mounts ro default, `init` doesn't clobber.
 - `test/integration.sh` — builds the image for the native arch with Docker,
@@ -183,6 +163,4 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   runs the image with `--add-host host.microsandbox.internal:host-gateway`,
   agent dir from the template, and `pi -p "say hi" --model lmstudio/<id>`;
   asserts the stub got a chat request whose system prompt contains a marker
-  from AGENTS.md, and that pi printed the stub's reply. Also asserts the
-  socat relay: with `ORCA_AGENT_HOOK_PORT` set and a stub hook server on the
-  host, `curl 127.0.0.1:$PORT` inside the container reaches it.
+  from AGENTS.md, and that pi printed the stub's reply.

@@ -45,7 +45,8 @@ GitHub coding projects, research, interior-design support, etc.
     Claude via subscription sign-in (OAuth; user accepts the terms risk), and
     other hosted providers.
 12. **Shared instructions** across all agents/sessions.
-13. **UI:** compatible with Orca.dev, or a recommended similar UI.
+13. **UI:** easy switching between open sessions, with the session topic
+    visible (a tabbed terminal is enough).
 
 ## Process
 

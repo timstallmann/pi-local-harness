@@ -61,7 +61,6 @@ PIBOX_HOST_PORTS=(1234)
 PIBOX_CPUS=4
 PIBOX_RAM=4G
 PIBOX_MSB_ARGS=()
-PIBOX_ORCA_HOOKS=1
 PIBOX_PROTECT_GIT=1
 CONFIG=$(expand "${PIBOX_CONFIG:-$HOME/.config/pibox/config}")
 # shellcheck source=/dev/null
@@ -218,7 +217,7 @@ case $PROJECT in
   1) a+=(--mount-dir "$here:$PWD:rw" -w "$PWD") ;;
   *) a+=(-w /shared) ;;
 esac
-# The project's git dir: $here/.git, or for a git worktree (Orca uses them) the
+# The project's git dir: $here/.git, or for a git worktree the
 # main checkout's .git, which the worktree's .git file points to by absolute
 # path. A worktree's git dir is mounted at that same path so git works in the VM.
 gdir="" gdir_g=""
@@ -238,30 +237,12 @@ fi
 
 a+=(-e "PI_CODING_AGENT_DIR=$AGENT" -e "TERM=${TERM:-xterm-256color}")
 # Terminal identity, so pi detects hyperlink/image/color support inside the VM.
-for n in COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL \
+for n in COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL \
          "${ENV_DEFAULT[@]}" ${PIBOX_ENV[@]+"${PIBOX_ENV[@]}"}; do
   if exported "$n"; then a+=(-e "$n"); fi
 done
 
-# Orca: pane vars whenever exported (title status needs only ORCA_PANE_KEY);
-# hook vars and the hook port only with a valid ORCA_AGENT_HOOK_PORT and
-# PIBOX_ORCA_HOOKS=1. ORCA_AGENT_HOOK_ENDPOINT is never forwarded: without it
-# Orca's extension uses the env port, and its dir holds other panes' data.
 ports=(${PIBOX_HOST_PORTS[@]+"${PIBOX_HOST_PORTS[@]}"})
-orca=(ORCA_PANE_KEY ORCA_TAB_ID ORCA_WORKTREE_ID ORCA_AGENT_LAUNCH_TOKEN ORCA_PI_PREFILL ORCA_PI_SOURCE_AGENT_DIR)
-hp=${ORCA_AGENT_HOOK_PORT:-}
-if [ -n "$hp" ] && [ "$PIBOX_ORCA_HOOKS" = 1 ]; then
-  if port_ok "$hp"; then
-    # shellcheck disable=SC2207 # env var names contain no whitespace
-    orca+=($(compgen -e | grep '^ORCA_AGENT_HOOK_' | grep -vx ORCA_AGENT_HOOK_ENDPOINT || true))
-    ports+=("$hp")
-  else
-    echo "pibox: invalid ORCA_AGENT_HOOK_PORT '$hp'; Orca hooks disabled" >&2
-  fi
-fi
-for n in "${orca[@]}"; do
-  if exported "$n"; then a+=(-e "$n"); fi
-done
 rule=""
 for p in ${ports[@]+"${ports[@]}"}; do rule="${rule}allow@host:tcp:$p,"; done
 a+=(--net-rule "${rule}allow@dns,allow@public")
@@ -292,7 +273,7 @@ if [ "${PIBOX_MSB_VERSION_CHECK:-1}" = 1 ]; then
   esac
 fi
 fp0=$(gitfp)
-snapshot "before session: changes made outside pibox (you, Orca)" >/dev/null
+snapshot "before session: changes made outside pibox (you)" >/dev/null
 rc=0
 # A closed terminal (SIGHUP) or Ctrl-C reaches msb as well; don't die before the
 # after-session checks below. (SIGTERM to pibox alone still skips them.)

@@ -13,8 +13,8 @@ is one short bash script plus a Pi config folder.
   list are shared live with every session.
 - **Models:** Claude (subscription sign-in or API key), local models in
   LM Studio, and any other provider Pi supports.
-- **Orca:** built to work as Orca's Pi command, including the status display.
-  Not yet checked against a real Orca; see [docs/orca.md](docs/orca.md).
+- **Terminal tabs:** one terminal tab per session; see
+  [Terminal tabs](#terminal-tabs).
 
 ## Requirements
 
@@ -131,20 +131,19 @@ Memory is plain markdown in `/memory`: an append-only `index.md`, one note
 per topic under `topics/`, and one note per session under `sessions/`, with
 frontmatter and `[[wikilinks]]` so it works as an Obsidian vault.
 
-## Orca
+## Terminal tabs
 
-In [Orca](https://github.com/stablyai/orca) → Settings → Agents → Pi:
+Use any terminal with tabs that show the title Pi sets, e.g. Ghostty or
+iTerm2 (Cmd-1..9 / Cmd-Shift-[ ] to switch). Run `pibox` in each tab. Pi sets
+the title to `π - <session name> - <project>`; `/name` or `--name` sets the
+name.
 
-- **Command:** the full path to `pibox`.
-- **Environment:** `PI_CODING_AGENT_DIR=/Users/<you>/.pibox/agent`.
+`agent-template/extensions/pibox-title.ts` improves on that: it names an
+unnamed session from your first prompt and puts the topic first, with a
+working (⠋) / finished (●) marker. `pibox init` copies it only into a fresh
+agent dir; to add it to an existing one:
 
-Orca installs its Pi extensions into that folder, which every VM shares.
-Status reaches Orca through a relay inside the VM that forwards Orca's hook
-port, which pibox opens just for that session. If you restart Orca, restart
-open Pi panes too: the hook port changes. To turn detailed status off, set
-`PIBOX_ORCA_HOOKS=0` in your pibox config. Orca then shows only the basic
-status it reads from Pi's terminal title. Orca's structured-chat mode is not
-supported yet. Details: [docs/orca.md](docs/orca.md).
+    cp agent-template/extensions/pibox-title.ts ~/.pibox/agent/extensions/
 
 ## Security model
 
@@ -152,7 +151,7 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
   installing packages and running code from the internet.
 - **What Pi can change on your Mac:** the shared folders. That includes the
   project folder, read-write, so use git. It also includes the Pi config
-  folder, which holds sign-in tokens, `AGENTS.md`, settings and Orca's
+  folder, which holds sign-in tokens, `AGENTS.md`, settings and
   add-ons. A compromised session could change these, and the change would
   carry into later sessions. Pi needs this folder writable to save sessions
   and refresh sign-ins. Don't run Pi directly on your Mac with this folder.
@@ -172,8 +171,8 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
   warns when a session changes `.git/config` or the hooks. It cannot protect
   the rest, so review a session's changes (`git diff`, `git config --local -l`)
   before running git, npm or make on the Mac.
-- **Git worktrees share the main checkout's `.git`.** In a worktree (Orca
-  uses them), `.git` is a file pointing at the main checkout's `.git` folder.
+- **Git worktrees share the main checkout's `.git`.** In a worktree,
+  `.git` is a file pointing at the main checkout's `.git` folder.
   pibox shares that folder too, at the same path, so git works in the VM. The
   hooks protection and the config warning apply to it as well. The rest of
   the main checkout is not shared.
@@ -183,10 +182,8 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
   keep using your account after the VM is gone. An API key with a spend limit
   is the lower-risk choice. If you suspect a leak, sign out in your Claude
   account settings and run `pibox auth login anthropic --no-browser` again.
-- **Network:** everything on your Mac is blocked except LM Studio's port, plus
-  Orca's hook port when started from Orca. Your local network is blocked too.
-- **Orca's status token** goes into the VM, and it can post status for any
-  Orca pane. Set `PIBOX_ORCA_HOOKS=0` if you'd rather not hand it over.
+- **Network:** everything on your Mac is blocked except LM Studio's port.
+  Your local network is blocked too.
 
 ## Known limits
 

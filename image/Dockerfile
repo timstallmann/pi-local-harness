@@ -6,7 +6,7 @@ ARG PI_VERSION=1.9.1
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-       bash ca-certificates git ripgrep socat curl python3 less procps \
+       bash ca-certificates git ripgrep curl python3 less procps \
        openssh-client jq \
   && rm -rf /var/lib/apt/lists/*
 

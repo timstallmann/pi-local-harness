@@ -4,9 +4,7 @@
 # Builds the image for the native arch, then checks that:
 #   1. pi in the image talks to an OpenAI-compatible stub on the docker host
 #      (reached as host.microsandbox.internal), prints the stub's reply, and
-#      sends agent-template/AGENTS.md in the system prompt;
-#   2. pibox-entry's socat relay carries guest 127.0.0.1:$ORCA_AGENT_HOOK_PORT
-#      to the same port on the host.
+#      sends agent-template/AGENTS.md in the system prompt.
 #
 # Usage: bash test/integration.sh   (needs docker and python3)
 # Env:   PIBOX_TEST_IMAGE        image tag to build/test (default pibox:itest)
@@ -20,8 +18,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${PIBOX_TEST_IMAGE:-pibox:itest}"
 MARKER="# pibox shared instructions"
 REPLY="pibox-stub-reply-7f3a"
-HOOK_REPLY="pibox-hook-ok-91c2"
-CONTAINER_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
@@ -199,49 +195,5 @@ PY
 pass "chat request system prompt contains AGENTS.md marker"
 [[ -n "$(find "$AGENT" -name '*.jsonl' -print -quit)" ]] \
   && pass "session file written to the mounted agent dir"
-
-# --- 2. Orca hook relay ------------------------------------------------------
-start_stub hook hook "$HOOK_REPLY"
-HOOK_PORT="$STUB_PORT"
-
-# A fake `pi` ahead of the real one on PATH: the real pibox-entry starts the
-# relay and execs it.
-mkdir -p "$WORK/fakebin"
-cat >"$WORK/fakebin/pi" <<'SH'
-#!/bin/sh
-# Stand-in for pi: POST to the hook URL the way Orca's extension does.
-# Uses node (always in the image) as the HTTP client.
-exec node -e '
-const url = `http://127.0.0.1:${process.env.ORCA_AGENT_HOOK_PORT}/hook/pi`;
-(async () => {
-  for (let i = 0; i < 10; i++) {
-    try {
-      const r = await fetch(url, { method: "POST", body: "{\"event\":\"test\"}",
-        headers: { "content-type": "application/json" } });
-      if (r.ok) { console.log(await r.text()); return; }
-    } catch (e) { if (i === 9) console.error(String(e)); }
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  process.exit(1);
-})();'
-SH
-chmod +x "$WORK/fakebin/pi"
-
-set +e
-HOOK_OUT="$(tmo 60 docker run --rm \
-  --add-host host.microsandbox.internal:host-gateway \
-  -v "$WORK/fakebin:/opt/fakebin:ro" -e PATH="/opt/fakebin:$CONTAINER_PATH" \
-  -e ORCA_AGENT_HOOK_PORT="$HOOK_PORT" "$IMAGE" 2>&1)"
-RC=$?
-set -e
-[[ $RC -eq 0 && "$HOOK_OUT" == *"$HOOK_REPLY"* ]] \
-  || fail "relay: POST to guest 127.0.0.1:$HOOK_PORT did not reach host stub (rc=$RC): $HOOK_OUT"
-grep -q '"path": "/hook/pi"' "$WORK/hook.log" || fail "hook stub saw no /hook/pi request"
-pass "socat relay: guest 127.0.0.1:$HOOK_PORT reaches host hook server"
-
-# Without the port set, no relay runs and pi still starts.
-VER="$(tmo 60 docker run --rm "$IMAGE" --version 2>&1)" \
-  || fail "pi --version without ORCA_AGENT_HOOK_PORT failed: $VER"
-pass "pibox-entry without hook port: pi --version -> $VER"
 
 echo "all integration checks passed"

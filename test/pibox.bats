@@ -15,8 +15,7 @@ exit "${FAKE_MSB_EXIT:-0}"
 SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
-  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_MAX_CONTEXT LM_STUDIO_API_KEY PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
-  for v in $(compgen -e | grep '^ORCA_' || true); do unset "$v"; done
+  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_MAX_CONTEXT LM_STUDIO_API_KEY PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
   cd "$HOME"
 }
 
@@ -191,50 +190,6 @@ protected() {
   echo 'PIBOX_HOST_PORTS=()' > "$PIBOX_CONFIG"
   pibox
   [ "$(netrule)" = "allow@dns,allow@public" ]
-}
-
-@test "orca: vars, hook port in net rule, endpoint never forwarded or mounted" {
-  mkdir -p "$T/orca"
-  export ORCA_AGENT_HOOK_PORT=4567 ORCA_AGENT_HOOK_TOKEN=tok ORCA_AGENT_HOOK_FUTURE=x \
-    ORCA_AGENT_HOOK_ENDPOINT="$T/orca/endpoint.json" ORCA_PANE_KEY=p ORCA_PI_PREFILL=hi
-  pibox
-  for v in ORCA_AGENT_HOOK_PORT ORCA_AGENT_HOOK_TOKEN ORCA_AGENT_HOOK_FUTURE \
-           ORCA_PANE_KEY ORCA_PI_PREFILL; do has -e "$v"; done
-  lacks ORCA_AGENT_HOOK_ENDPOINT
-  lacks "$T/orca"
-  lacks ORCA_TAB_ID
-  lacks tok
-  [ "$(netrule)" = "allow@host:tcp:1234,allow@host:tcp:4567,allow@dns,allow@public" ]
-}
-
-@test "orca: no hook vars without port" {
-  export ORCA_AGENT_HOOK_TOKEN=tok ORCA_PANE_KEY=p
-  pibox
-  has -e ORCA_PANE_KEY
-  lacks ORCA_AGENT_HOOK
-  [ "$(netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
-}
-
-@test "orca: PIBOX_ORCA_HOOKS=0 keeps pane vars, drops hook vars and port" {
-  export ORCA_AGENT_HOOK_PORT=4567 ORCA_AGENT_HOOK_TOKEN=tok ORCA_PANE_KEY=p
-  echo 'PIBOX_ORCA_HOOKS=0' > "$PIBOX_CONFIG"
-  pibox
-  [ "$status" -eq 0 ]
-  has -e ORCA_PANE_KEY
-  lacks ORCA_AGENT_HOOK
-  [ "$(netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
-}
-
-@test "orca: invalid hook port warns and skips hooks" {
-  export ORCA_AGENT_HOOK_TOKEN=tok ORCA_PANE_KEY=p
-  for bad in abc 0 70000 "1 2" 123456; do
-    ORCA_AGENT_HOOK_PORT=$bad pibox
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"invalid ORCA_AGENT_HOOK_PORT"* ]]
-    has -e ORCA_PANE_KEY
-    lacks ORCA_AGENT_HOOK
-    [ "$(netrule)" = "allow@host:tcp:1234,allow@dns,allow@public" ]
-  done
 }
 
 @test "invalid host port dies without running msb" {
@@ -532,9 +487,8 @@ C
 }
 
 @test "terminal identity vars forwarded when set" {
-  TERM_PROGRAM=orca ORCA_IMAGE_PROTOCOL=kitty pibox
+  TERM_PROGRAM=ghostty pibox
   has -e TERM_PROGRAM
-  has -e ORCA_IMAGE_PROTOCOL
   lacks LC_TERMINAL
 }
 

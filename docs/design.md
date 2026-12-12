@@ -26,7 +26,7 @@ in one short launcher script.
 | Memory | conventions in `AGENTS.md` + a host folder | plain markdown files (optionally a pi memory package later) |
 | Shared folders | a config file listing host dirs | sandbox's virtiofs mounts |
 | Launcher | `pibox` shell script | — |
-| UI | instructions for Orca | Orca (native Pi support; agent command is overridable) |
+| UI | one terminal tab per session | any tabbed terminal; `pibox-title.ts` extension for tab titles |
 
 ## Runtime comparison
 
@@ -85,10 +85,9 @@ The host's real `~/.pi/agent` is never mounted (Pi's own guidance).
 
 ## Project mode
 
-`pibox` mounts the current directory read-write if one is given. The
-"isolated copy" mode comes for free from Orca: it runs each agent in its own
-git worktree, so changes are reviewed and merged back through git. No extra
-code needed for either mode.
+`pibox` mounts the current directory read-write if one is given. For
+an "isolated copy", run `pibox` in a git worktree: changes are reviewed and
+merged back through git. pibox mounts the main `.git` for worktrees.
 
 ## Memory
 
@@ -101,5 +100,5 @@ packages later only if this falls short.
 
 - **Runtime: microsandbox.**
 - **Secrets: env vars** passed into the VM by name from a list in the config.
-- **Orca status display: wanted.** Bridge Orca's Pi hooks into the sandbox
-  (allow exactly the hook channel Orca uses; details in `docs/orca.md`).
+- **UI: a tabbed terminal.** Pi's terminal title carries the session name;
+  Orca was tried and dropped as too heavy.

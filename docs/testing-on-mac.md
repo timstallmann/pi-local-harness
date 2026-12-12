@@ -73,16 +73,12 @@ passes trivially if your router serves no web page.
       afterwards (`msb ls`).
 - [ ] Startup time of a fresh session.
 - [ ] Two sessions at once, both writing to `/memory`.
-- [ ] Orca: set Pi's command to `pibox` and its environment to
-      `PI_CODING_AGENT_DIR=<agent dir>`. Check that status lights and
-      "needs input" show up, and that resuming a session works.
-- [ ] Orca with `PIBOX_ORCA_HOOKS=0`: basic status still shows.
+- [ ] Terminal tabs (Ghostty/iTerm2): each tab's title shows the session
+      name, and (with `pibox-title.ts` installed) a ⠋ while working and ● when
+      done. Check the title survives passing through the VM's terminal.
 
 ## Things most likely to need fixing
 
 - microsandbox flag behaviour on macOS 27 (it is beta software).
 - Image build details (arm64 base image, apt package names).
 - Whether Pi's interface works well through microsandbox's terminal.
-- Orca's Pi add-ons when Orca launches `pibox` without detecting it as Pi.
-  If none appear in the agent dir's `extensions/`, launch Pi from Orca's
-  agent picker.
