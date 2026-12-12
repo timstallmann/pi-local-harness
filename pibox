@@ -123,7 +123,12 @@ fi
 # Agent-dir history: a git repo kept outside the agent dir (never mounted), so
 # sessions can't rewrite it. Snapshots run before and after each session.
 HIST=$(expand "${PIBOX_HISTORY_DIR:-$HOME/.pibox/history.git}")
-hgit() { git --git-dir="$HIST" --work-tree="$AGENT" "$@"; }
+# The work tree is written by VMs, so run git with hooks and fsmonitor off
+# (also keeps the user's global hooks from firing on pibox's own commits).
+hgit() {
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.untrackedCache=false \
+    --git-dir="$HIST" --work-tree="$AGENT" "$@"
+}
 # snapshot MSG: commit agent-dir changes; print changed paths. Never fails the run.
 snapshot() {
   [ "${PIBOX_HISTORY:-1}" = 1 ] && command -v git >/dev/null 2>&1 || return 0

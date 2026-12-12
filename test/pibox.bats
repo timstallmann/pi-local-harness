@@ -439,6 +439,20 @@ hfiles() { git --git-dir="$HOME/.pibox/history.git" show --name-only --format= "
   [[ "$output" == *"changed the agent dir"* ]]
 }
 
+@test "history: git hooks and fsmonitor from user config or the agent dir never run" {
+  mkdir -p "$HOME/.pibox/agent" "$T/hooks"
+  echo base > "$HOME/.pibox/agent/AGENTS.md"
+  printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$T" > "$T/hooks/pre-commit"
+  printf '#!/bin/sh\ntouch "%s/fsmon-ran"\n' "$T" > "$T/fsmon"
+  chmod +x "$T/hooks/pre-commit" "$T/fsmon"
+  git config --file "$HOME/.gitconfig" core.hooksPath "$T/hooks"
+  git config --file "$HOME/.gitconfig" core.fsmonitor "$T/fsmon"
+  FAKE_MSB_RUN="echo x > '$HOME/.pibox/agent/new.md'" pibox
+  [ "$status" -eq 0 ]
+  [ "$(hlog | wc -l)" -eq 2 ]
+  [ ! -e "$T/hook-ran" ] && [ ! -e "$T/fsmon-ran" ]
+}
+
 @test "mounts use resolved host paths; guest paths stay as configured" {
   mkdir -p "$T/real/ws" "$T/real/proj" "$T/real/extra"
   ln -s "$T/real" "$T/link"
