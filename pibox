@@ -60,6 +60,7 @@ PIBOX_CPUS=4
 PIBOX_RAM=4G
 PIBOX_MSB_ARGS=()
 PIBOX_ORCA_HOOKS=1
+PIBOX_PROTECT_GIT=1
 CONFIG=$(expand "${PIBOX_CONFIG:-$HOME/.config/pibox/config}")
 # shellcheck source=/dev/null
 if [ -f "$CONFIG" ]; then . "$CONFIG"; fi
@@ -198,7 +199,11 @@ if [ "$PROJECT" = 1 ]; then
 fi
 case $PROJECT in
   ws) a+=(-w "/shared${here#"$ws"}") ;;
-  1) a+=(--mount-dir "$here:$PWD:rw" -w "$PWD") ;;
+  1) a+=(--mount-dir "$here:$PWD:rw" -w "$PWD")
+     # Git runs .git/hooks on the host later; keep them out of the VM's reach.
+     if [ "$PIBOX_PROTECT_GIT" = 1 ] && [ -d "$here/.git/hooks" ]; then
+       a+=(--mount-dir "$here/.git/hooks:$PWD/.git/hooks:ro")
+     fi ;;
   *) a+=(-w /shared) ;;
 esac
 
@@ -241,9 +246,20 @@ if [ "$DRY" = 1 ]; then
   printf '%q\n' msb "${a[@]}"
   exit 0
 fi
+# Fingerprint of what git would execute on the host (.git/config can set
+# hooksPath, fsmonitor, aliases; hooks run on commit etc.). Warn if it changed.
+gitfp() {
+  [ "$PROJECT" = 1 ] && [ -d "$here/.git" ] || return 0
+  { cat "$here/.git/config"; (cd "$here/.git" && find hooks -type f -exec cksum {} + | sort); } 2>/dev/null | cksum
+}
+fp0=$(gitfp)
 snapshot "before session: changes made outside pibox (you, Orca)" >/dev/null
 rc=0
 msb "${a[@]}" || rc=$?
+if [ "$(gitfp)" != "$fp0" ]; then
+  echo "pibox: this session changed $here/.git/config or .git/hooks, which git runs on your Mac." >&2
+  echo "pibox: review them before running git in $here ('git config --local -l', 'ls .git/hooks')" >&2
+fi
 changed=$(snapshot "session $(date '+%Y-%m-%d %H:%M') in $PWD")
 if [ -n "$changed" ]; then
   echo "pibox: this session changed the agent dir ($AGENT):" >&2

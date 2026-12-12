@@ -439,6 +439,34 @@ hfiles() { git --git-dir="$HOME/.pibox/history.git" show --name-only --format= "
   [[ "$output" == *"changed the agent dir"* ]]
 }
 
+@test "project mode: .git/hooks mounted read-only unless PIBOX_PROTECT_GIT=0 or no hooks dir" {
+  mkdir -p "$T/proj/.git/hooks"
+  cd "$T/proj"
+  pibox
+  has --mount-dir "$T/proj:$T/proj:rw"
+  has --mount-dir "$T/proj/.git/hooks:$T/proj/.git/hooks:ro"
+  # ro mount comes after the rw project mount
+  [ "$(args | grep -nF -- "$T/proj:$T/proj:rw" | cut -d: -f1)" -lt "$(args | grep -nF -- ".git/hooks" | cut -d: -f1)" ]
+  echo 'PIBOX_PROTECT_GIT=0' > "$PIBOX_CONFIG"
+  pibox
+  lacks ".git/hooks"
+  rm "$PIBOX_CONFIG"; rmdir "$T/proj/.git/hooks"
+  pibox
+  lacks ".git/hooks"
+}
+
+@test "project mode: warns when a session changes .git/config or hooks" {
+  mkdir -p "$T/proj/.git/hooks"; echo '[core]' > "$T/proj/.git/config"
+  cd "$T/proj"
+  pibox
+  [[ "$output" != *".git/config"* ]]
+  FAKE_MSB_RUN="echo 'fsmonitor = /x' >> '$T/proj/.git/config'" pibox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"changed $T/proj/.git/config or .git/hooks"* ]]
+  FAKE_MSB_RUN="echo '#!/bin/sh' > '$T/proj/.git/hooks/pre-commit'" pibox
+  [[ "$output" == *"changed $T/proj/.git/config or .git/hooks"* ]]
+}
+
 @test "history: git hooks and fsmonitor from user config or the agent dir never run" {
   mkdir -p "$HOME/.pibox/agent" "$T/hooks"
   echo base > "$HOME/.pibox/agent/AGENTS.md"

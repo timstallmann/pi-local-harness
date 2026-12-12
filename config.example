@@ -33,6 +33,11 @@ PIBOX_HOST_PORTS=(1234)
 # only (ORCA_PANE_KEY etc. are still forwarded).
 PIBOX_ORCA_HOOKS=1
 
+# Project mode: mount the project's .git/hooks read-only (git runs hooks on
+# your Mac). .git/config stays writable, so pibox warns if a session changes
+# it. Set 0 to allow hook changes from the VM.
+PIBOX_PROTECT_GIT=1
+
 # History of the agent dir: pibox commits it before and after each session,
 # in a git repo outside the agent dir that no VM can reach. Review it with
 # `pibox history -p`. Set PIBOX_HISTORY=0 to turn this off.

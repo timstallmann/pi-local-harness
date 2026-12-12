@@ -96,5 +96,16 @@ if ! grep -q '^PASS runs as root' <<<"$out"; then
   echo "FAIL the VM did not start or the checks did not run (output above)"; fails=$((fails + 1))
 fi
 
+echo "== project mode: .git/hooks is read-only in the VM"
+mkdir -p "$T/proj/.git/hooks"
+pout=$(cd "$T/proj" && PIBOX_CONFIG="$T/config" "$PIBOX" shell -c \
+  'echo guest > .git/hooks/pre-commit 2>/dev/null && echo WROTE_HOOK; echo guest > proj-file && echo WROTE_FILE' </dev/null 2>&1) || true
+echo "$pout"
+if [ -e "$T/proj/.git/hooks/pre-commit" ] || grep -q WROTE_HOOK <<<"$pout"; then
+  echo "FAIL guest wrote to .git/hooks"; fails=$((fails + 1))
+elif [ ! -f "$T/proj/proj-file" ]; then
+  echo "FAIL project mount did not work (or the VM did not start)"; fails=$((fails + 1))
+else echo "PASS .git/hooks read-only, project dir writable"; fi
+
 echo "== $fails failure(s)"
 [ "$fails" -eq 0 ]
