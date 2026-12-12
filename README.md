@@ -158,9 +158,14 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
 
 ## Known limits
 
-- Symlinks created inside the VM in a shared folder are stored as plain
-  files on the Mac (microsandbox issue #2063). This can affect `git` and
-  `npm` in a project folder.
+- Symlinks created inside the VM in shared folders may be stored as plain
+  files on the Mac (microsandbox issue #2063). They were kept as symlinks in
+  testing on macOS 27 with microsandbox 0.8.5; `test/mac-smoke.sh` reports
+  which you get.
+- IPv6: on a network without public IPv6, the VM gets only a link-local
+  address, so no IPv6 reaches your Mac or the internet. IPv4 is used instead.
+  Allowed ports reach a service on your Mac whether it listens on
+  `127.0.0.1` or `::1`.
 - File changes made on the Mac may not trigger file watchers inside the VM.
 - microsandbox is beta software, and its options may change between versions.
 

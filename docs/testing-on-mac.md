@@ -1,6 +1,6 @@
 ---
 created: 2026-12-11
-status: checklist for the first run on the Mac
+status: in progress; smoke test passing on macOS 27.2.1, msb 0.8.5 (2026-12-12)
 ---
 
 # Testing on the Mac

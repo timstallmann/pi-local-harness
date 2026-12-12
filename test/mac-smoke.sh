@@ -54,8 +54,13 @@ ck "runs as root"                     test "$(id -u)" = 0
 ck "internet (https)"                 get https://example.com
 ck "allowed host port"                get "http://$H:$ALLOWED/ok"
 no "other host loopback port"         get "http://$H:$BLOCKED/ok"
-ck "allowed port on host ::1 (IPv6)"  get -6 "http://$H:$ALLOWED6/ok"
-no "other port on host ::1 (IPv6)"    get -6 "http://$H:$BLOCKED6/ok"
+# Services bound only to the host's ::1: msb falls back from 127.0.0.1 to [::1].
+ck "allowed port, service on host ::1" get "http://$H:$ALLOWED6/ok"
+no "other port, service on host ::1"   get "http://$H:$BLOCKED6/ok"
+no "other port on host ::1 over IPv6"  get -6 "http://$H:$BLOCKED6/ok"
+if grep -qv "^fe80\|^0000000000000000000000000000000" /proc/net/if_inet6; then
+  echo "INFO guest IPv6: has a global address"
+else echo "INFO guest IPv6: link-local only (no IPv6 to host or internet)"; fi
 if [ -n "$LANIP" ]; then
   no "host LAN IP"                    get "http://$LANIP:$LAN/ok"
 fi
