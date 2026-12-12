@@ -199,13 +199,26 @@ if [ "$PROJECT" = 1 ]; then
 fi
 case $PROJECT in
   ws) a+=(-w "/shared${here#"$ws"}") ;;
-  1) a+=(--mount-dir "$here:$PWD:rw" -w "$PWD")
-     # Git runs .git/hooks on the host later; keep them out of the VM's reach.
-     if [ "$PIBOX_PROTECT_GIT" = 1 ] && [ -d "$here/.git/hooks" ]; then
-       a+=(--mount-dir "$here/.git/hooks:$PWD/.git/hooks:ro")
-     fi ;;
+  1) a+=(--mount-dir "$here:$PWD:rw" -w "$PWD") ;;
   *) a+=(-w /shared) ;;
 esac
+# The project's git dir: $here/.git, or for a git worktree (Orca uses them) the
+# main checkout's .git, which the worktree's .git file points to by absolute
+# path. A worktree's git dir is mounted at that same path so git works in the VM.
+gdir="" gdir_g=""
+if [ "$PROJECT" = 1 ] && [ -d "$here/.git" ]; then gdir=$here/.git gdir_g=$PWD/.git
+elif [ "$PROJECT" = 1 ] && [ -f "$here/.git" ] && command -v git >/dev/null 2>&1; then
+  gd=$(cd "$here" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || gd=""
+  case $gd in
+    ""|"$here"/*) ;;
+    *) if badpath "$gd"; then echo "pibox: not mounting git dir $gd (contains , : or ;)" >&2
+       else gdir=$(real "$gd") gdir_g=$gd; a+=(--mount-dir "$gdir:$gdir_g:rw"); fi ;;
+  esac
+fi
+# Git runs hooks on the host later; keep them out of the VM's reach.
+if [ "$PIBOX_PROTECT_GIT" = 1 ] && [ -n "$gdir" ] && [ -d "$gdir/hooks" ]; then
+  a+=(--mount-dir "$gdir/hooks:$gdir_g/hooks:ro")
+fi
 
 a+=(-e "PI_CODING_AGENT_DIR=$AGENT" -e "TERM=${TERM:-xterm-256color}")
 # Terminal identity, so pi detects hyperlink/image/color support inside the VM.
@@ -249,8 +262,8 @@ fi
 # Fingerprint of what git would execute on the host (.git/config can set
 # hooksPath, fsmonitor, aliases; hooks run on commit etc.). Warn if it changed.
 gitfp() {
-  [ "$PROJECT" = 1 ] && [ -d "$here/.git" ] || return 0
-  { cat "$here/.git/config"; (cd "$here/.git" && find hooks -type f -exec cksum {} + | sort); } 2>/dev/null | cksum
+  [ -n "$gdir" ] || return 0
+  { cat "$gdir/config"; (cd "$gdir" && find hooks -type f -exec cksum {} + | sort); } 2>/dev/null | cksum
 }
 # msb is beta and its flags change: warn (once per run) outside the tested series.
 MSB_TESTED=0.8
@@ -271,7 +284,7 @@ trap : HUP INT
 msb "${a[@]}" || rc=$?
 trap - HUP INT
 if [ "$(gitfp)" != "$fp0" ]; then
-  echo "pibox: this session changed $here/.git/config or .git/hooks, which git runs on your Mac." >&2
+  echo "pibox: this session changed $gdir/config or $gdir/hooks, which git runs on your Mac." >&2
   echo "pibox: review them before running git in $here ('git config --local -l', 'ls .git/hooks')" >&2
 fi
 changed=$(snapshot "session $(date '+%Y-%m-%d %H:%M') in $PWD")

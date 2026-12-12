@@ -160,6 +160,11 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
   warns when a session changes `.git/config` or the hooks. It cannot protect
   the rest, so review a session's changes (`git diff`, `git config --local -l`)
   before running git, npm or make on the Mac.
+- **Git worktrees share the main checkout's `.git`.** In a worktree (Orca
+  uses them), `.git` is a file pointing at the main checkout's `.git` folder.
+  pibox shares that folder too, at the same path, so git works in the VM. The
+  hooks protection and the config warning apply to it as well. The rest of
+  the main checkout is not shared.
 - **API keys you pass in** are visible inside the VM.
 - **The saved Claude sign-in is readable by the VM too.** `auth.json` holds a
   refresh token, so a compromised session with internet access can copy it and

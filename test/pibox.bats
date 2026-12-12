@@ -463,9 +463,9 @@ hfiles() { git --git-dir="$HOME/.pibox/history.git" show --name-only --format= "
   [[ "$output" != *".git/config"* ]]
   FAKE_MSB_RUN="echo 'fsmonitor = /x' >> '$T/proj/.git/config'" pibox
   [ "$status" -eq 0 ]
-  [[ "$output" == *"changed $T/proj/.git/config or .git/hooks"* ]]
+  [[ "$output" == *"changed $T/proj/.git/config or $T/proj/.git/hooks"* ]]
   FAKE_MSB_RUN="echo '#!/bin/sh' > '$T/proj/.git/hooks/pre-commit'" pibox
-  [[ "$output" == *"changed $T/proj/.git/config or .git/hooks"* ]]
+  [[ "$output" == *"changed $T/proj/.git/config or $T/proj/.git/hooks"* ]]
 }
 
 @test "history: git hooks and fsmonitor from user config or the agent dir never run" {
@@ -524,4 +524,32 @@ C
   FAKE_MSB_EXIT=3 FAKE_MSB_RUN="echo x > '$HOME/.pibox/agent/new.md'; kill -HUP \$(ps -o ppid= -p \$PPID | tr -d ' '); sleep 0.2" pibox
   [ "$status" -eq 3 ]
   [[ "$output" == *"this session changed the agent dir"* ]]
+}
+
+@test "git worktree: main checkout's .git dir mounted at the same path" {
+  mkdir -p "$T/repo" && cd "$T/repo"
+  git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git worktree add -q "$T/wt" -b feature
+  cd "$T/wt"
+  pibox
+  [ "$status" -eq 0 ]
+  has --mount-dir "$T/wt:$T/wt:rw"
+  has --mount-dir "$T/repo/.git:$T/repo/.git:rw"
+  has --mount-dir "$T/repo/.git/hooks:$T/repo/.git/hooks:ro"
+  lacks "$T/repo:"
+}
+
+@test "plain git repo: no extra git dir mount" {
+  mkdir -p "$T/repo" && cd "$T/repo" && git init -q
+  pibox
+  lacks "$T/repo/.git:$T/repo/.git:rw"
+}
+
+@test "git worktree: session changing the main .git config is reported" {
+  mkdir -p "$T/repo" && cd "$T/repo"
+  git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git worktree add -q "$T/wt" -b feature
+  cd "$T/wt"
+  FAKE_MSB_RUN="echo '[core] fsmonitor = evil' >> '$T/repo/.git/config'" pibox
+  [[ "$output" == *"changed $T/repo/.git/config or $T/repo/.git/hooks"* ]]
 }
