@@ -82,7 +82,7 @@ for f in ws/from-guest mem/from-guest rw/from-guest; do
   if [ -f "$T/$f" ]; then echo "PASS host sees $f"; else echo "FAIL host sees $f"; fails=$((fails + 1)); fi
 done
 if [ -e "$T/ro/from-guest" ]; then echo "FAIL guest wrote to the read-only mount"; fails=$((fails + 1)); fi
-if ! printf '%s\n' "$out" | grep -q '^PASS runs as root'; then
+if ! grep -q '^PASS runs as root' <<<"$out"; then
   echo "FAIL the VM did not start or the checks did not run (output above)"; fails=$((fails + 1))
 fi
 
