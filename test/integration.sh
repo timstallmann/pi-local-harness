@@ -231,6 +231,16 @@ for f in index.ts agents.ts; do
 done
 pass "agent-template/extensions/subagent matches the image's pi example"
 
+# single-file vendored examples
+EXD=/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/examples/extensions
+for f in protected-paths todo questionnaire qna; do
+  docker run --rm --entrypoint cat "$IMAGE" "$EXD/$f.ts" >"$WORK/upstream-$f.ts" \
+    || fail "image has no $EXD/$f.ts"
+  cmp -s "$WORK/upstream-$f.ts" "$ROOT/agent-template/extensions/$f.ts" \
+    || fail "agent-template/extensions/$f.ts differs from the image's pi example; recopy it from $EXD"
+done
+pass "vendored protected-paths/todo/questionnaire/qna match the image's pi examples"
+
 # --- 3. subagent tool: parent -> child pi (worker) -> parent -----------------
 : >"$WORK/llm.log"
 set +e
