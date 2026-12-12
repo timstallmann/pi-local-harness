@@ -5,6 +5,12 @@ status: agreed direction; details being filled in
 
 # Design (draft)
 
+> Historical rationale. Where this differs from `spec.md` or the code (layout,
+> mount paths, project mode), `spec.md` and the code win. Notably the agent
+> template is `agent-template/` (not `pi-agent/`), the agent dir is mounted at
+> its own host path (not `/root/.pi/agent`), and the project dir is mounted at
+> its host path (not `/work`).
+
 Goal: almost no code of our own. Pick an off-the-shelf microVM sandbox that
 already does isolation + egress policy, ship a Pi config folder, and wrap it
 in one short launcher script.

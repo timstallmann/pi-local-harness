@@ -13,11 +13,13 @@ is one short bash script plus a Pi config folder.
   list are shared live with every session.
 - **Models:** Claude (subscription sign-in or API key), local models in
   LM Studio, and any other provider Pi supports.
-- **Orca:** works as Orca's Pi command, including the status display.
+- **Orca:** built to work as Orca's Pi command, including the status display.
+  Not yet checked against a real Orca; see [docs/orca.md](docs/orca.md).
 
 ## Requirements
 
-- Apple Silicon Mac. Developed for macOS 27, not yet tested on it.
+- Apple Silicon Mac. The smoke test (`test/mac-smoke.sh`) passes on macOS 27
+  with microsandbox 0.8.5; pibox warns on other msb series, which are untested.
 - [microsandbox](https://github.com/superradcompany/microsandbox):
   `brew install superradcompany/tap/microsandbox` (check with `msb doctor`).
 - Docker or Apple's `container` tool, to build the image.

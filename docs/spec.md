@@ -12,7 +12,7 @@ stop and reconsider. See `design.md` for rationale, `microsandbox.md` and
 ## Repo layout
 
 ```
-pibox                      # launcher (bash, ~150 lines max)
+pibox                      # launcher (bash; keep it readable, bash 3.2, shellcheck-clean)
 config.example             # sourced bash config, copied to ~/.config/pibox/config
 image/Dockerfile           # node:24-bookworm-slim + tools + pi (pinned)
 image/pibox-entry          # guest entrypoint: optional Orca hook relay, then exec pi
@@ -32,7 +32,12 @@ PIBOX_AGENT_DIR="$HOME/.pibox/agent"      # Pi agent dir (sessions, AGENTS.md, m
 PIBOX_WORKSPACE="$HOME/agent-workspace"   # -> /shared
 PIBOX_MEMORY_DIR="$HOME/agent-memory"     # -> /memory
 PIBOX_MOUNTS=()                           # "HOSTPATH[:ro|rw]" -> /mnt/<basename>; default ro
-PIBOX_ENV=(ANTHROPIC_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)  # passed if set
+PIBOX_ENV=(ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY)  # passed if set
+PIBOX_ORCA_HOOKS=1                        # 0: no Orca hook port/token in the VM
+PIBOX_PROTECT_GIT=1                       # project mode: mount .git/hooks read-only
+PIBOX_HISTORY=1                           # snapshot the agent dir around sessions
+PIBOX_HISTORY_DIR="$HOME/.pibox/history.git"
+PIBOX_MSB_VERSION_CHECK=1                 # env only: 0 silences the msb version warning
 PIBOX_HOST_PORTS=(1234)                   # host 127.0.0.1 ports the guest may reach (LM Studio)
 PIBOX_CPUS=4
 PIBOX_RAM=4G
@@ -94,6 +99,16 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
   agent dir (compared case-insensitively). Protected or `--no-project` →
   `-w /shared`. Inside `PIBOX_WORKSPACE` → `-w /shared/<rel>`, no extra mount.
   Paths containing `,` `:` `;` can't be mounted by msb: warn and fall back.
+- **Project-mode safety:** with `PIBOX_PROTECT_GIT=1` (default) and a
+  `.git/hooks` dir, add `--mount-dir "<proj>/.git/hooks:$PWD/.git/hooks:ro"`
+  after the project mount. `.git/config` can't be mounted separately, so
+  pibox fingerprints `.git/config` and `.git/hooks` before and after the
+  session and warns on stderr if they changed.
+- **History git** runs with `core.hooksPath=/dev/null` and `core.fsmonitor=false`.
+- **msb version:** `msb --version` is checked before a run; outside the tested
+  series (`MSB_TESTED` in `pibox`, 0.8) pibox warns but continues.
+- **Signals:** HUP and INT are trapped while msb runs so the after-session
+  steps still happen. SIGTERM sent to pibox alone is not handled.
 - Ports (`PIBOX_HOST_PORTS`, `ORCA_AGENT_HOOK_PORT`) must be 1–65535.
 - Env vars are forwarded only if exported on the host.
 - Always include `allow@dns,allow@public` in `--net-rule` (any rule replaces defaults).

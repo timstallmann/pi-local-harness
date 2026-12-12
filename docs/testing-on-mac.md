@@ -5,8 +5,10 @@ status: in progress; smoke test passing on macOS 27.2.1, msb 0.8.5 (2026-12-12)
 
 # Testing on the Mac
 
-Everything below is untested on real hardware. It was developed on Linux,
-where microsandbox can't run (no hardware virtualization).
+Developed on Linux, where microsandbox can't run (no hardware virtualization).
+`test/mac-smoke.sh` has run on a real Mac (see the status above); the manual
+checklist items below are ticked off as they are verified. Unticked means not
+yet verified.
 
 ## 1. Install and build
 
