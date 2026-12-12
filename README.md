@@ -152,6 +152,39 @@ default) to copy new or changed files from the template's subfolders such as
 files (recoverable via `pibox history -p`); top-level files like `AGENTS.md`
 are never touched. Set `PIBOX_AUTO_UPDATE=0` to only update on request.
 
+## Subagents
+
+The template includes Pi's own subagent extension (`agent-template/extensions/subagent/`,
+copied unchanged from the `examples/` of the pinned Pi version). It gives Pi a
+`subagent` tool that hands a task to another agent with a fresh context window,
+one agent at a time, several in parallel (up to 8, 4 at once), or as a chain.
+Each subagent is a separate `pi` process in the same VM, so it has the same
+shared folders and network rules as the session.
+
+- Agents live in `~/.pibox/agent/agents/`: `scout` (quick code search),
+  `planner` (writes a plan, changes nothing), `reviewer` (reviews code, only
+  reads) and `worker` (can do anything). Ask for them by name: "use scout to
+  find the auth code", "run two scouts in parallel...".
+- Workflow commands in `~/.pibox/agent/prompts/`: `/implement <task>`
+  (scout, then planner, then worker), `/scout-and-plan <task>`,
+  `/implement-and-review <task>`.
+- The starter agents use whichever model the session is using, so a session
+  on a local model keeps its subagents local. To pin a model or change a
+  prompt, copy an agent to a new file with a new `name:` (e.g.
+  `agents/fast-scout.md` with `model: anthropic/claude-haiku-5-5`). pibox
+  overwrites its own `agents/` and `prompts/` files on update, the same way
+  it does `extensions/`.
+- Agents in a project's `.pi/agents/` are ignored unless you ask for them,
+  and Pi asks for confirmation before it runs them, because they are prompts
+  that come with the repository.
+- Each subagent's tokens are shown in its tool result but are not added to
+  the session's cost total.
+
+Existing setups get these files on the next launch (or `pibox update`).
+To turn it off, add `"extensions": ["-extensions/subagent/index.ts"]` to
+`~/.pibox/agent/settings.json`. (Deleting the folder doesn't last: auto-update
+puts it back on the next launch.)
+
 ## Security model
 
 - **The boundary is the microVM.** Pi can do anything inside it, including

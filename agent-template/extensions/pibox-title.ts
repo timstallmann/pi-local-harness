@@ -20,6 +20,9 @@
  *   The topic comes first because tab bars truncate from the right.
  *     ⠋ working   ● finished/idle after a run   (nothing) fresh session
  *
+ * Only interactive (TUI) sessions are named; `pi -p` runs and subagent child
+ * processes are left alone.
+ *
  * Pi sets a plain "π - <name> - <project>" title by itself; this adds the
  * state marker. Delete this file to go back to that.
  */
@@ -117,7 +120,10 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_info_changed", async (_e, ctx) => render(ctx));
 
 	pi.on("input", async (event, ctx) => {
-		if (event.source !== "interactive" || event.text.trim().startsWith("/")) return { action: "continue" };
+		// Only the TUI has a tab title. Print/JSON runs, including subagent child
+		// processes, skip naming so they make no extra model call.
+		if (ctx.mode !== "tui" || event.source !== "interactive" || event.text.trim().startsWith("/"))
+			return { action: "continue" };
 		prompts = [...prompts, event.text].slice(-KEEP_PROMPTS);
 		const n = ++count;
 		const current = pi.getSessionName();

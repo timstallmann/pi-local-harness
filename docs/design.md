@@ -27,6 +27,7 @@ in one short launcher script.
 | Shared folders | a config file listing host dirs | sandbox's virtiofs mounts |
 | Launcher | `pibox` shell script | — |
 | UI | one terminal tab per session | any tabbed terminal; `pibox-title.ts` extension for tab titles |
+| Subagents | pi's own `subagent` example extension, vendored in the template | child `pi` processes inside the same VM, so they share its isolation and mounts |
 
 ## Runtime comparison
 

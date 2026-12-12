@@ -5,6 +5,10 @@
 #   1. pi in the image talks to an OpenAI-compatible stub on the docker host
 #      (reached as host.microsandbox.internal), prints the stub's reply, and
 #      sends agent-template/AGENTS.md in the system prompt.
+#   2. agent-template/extensions/subagent matches the example shipped with the
+#      image's pi (so a PI_VERSION bump flags a stale copy).
+#   3. the subagent tool works: the stub has the parent call it, a child pi
+#      runs the worker agent, and its reply comes back to the parent.
 #
 # Usage: bash test/integration.sh   (needs docker and python3)
 # Env:   PIBOX_TEST_IMAGE        image tag to build/test (default pibox:itest)
@@ -47,6 +51,26 @@ import json, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 mode, portfile, logfile, reply = sys.argv[1:5]
+SUBAGENT_TRIGGER = "run-subagent-test"
+CHILD_TASK = "child-task-9c1d"
+
+def text_of(m):
+    c = m.get("content")
+    return c if isinstance(c, str) else "".join(
+        p.get("text", "") for p in (c or []) if isinstance(p, dict))
+
+# What to answer: plain text, or (llm mode) a subagent tool call when the user
+# asks for SUBAGENT_TRIGGER, then a text answer once the tool result is in.
+def answer(req):
+    msgs = req.get("messages", [])
+    last = msgs[-1] if msgs else {}
+    if last.get("role") == "tool":
+        return {"content": "parent-got: " + text_of(last)[:200]}, "stop"
+    if last.get("role") == "user" and SUBAGENT_TRIGGER in text_of(last):
+        args = json.dumps({"agent": "worker", "task": CHILD_TASK})
+        return {"tool_calls": [{"index": 0, "id": "call_sub1", "type": "function",
+                                "function": {"name": "subagent", "arguments": args}}]}, "tool_calls"
+    return {"content": reply}, "stop"
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -85,18 +109,19 @@ class H(BaseHTTPRequestHandler):
         req = json.loads(body or "{}")
         model = req.get("model", "stub")
         base = {"id": "chatcmpl-stub", "created": int(time.time()), "model": model}
+        delta, finish = answer(req)
         if not req.get("stream"):
             msg = dict(base, object="chat.completion", choices=[{
-                "index": 0, "finish_reason": "stop",
-                "message": {"role": "assistant", "content": reply}}],
+                "index": 0, "finish_reason": finish,
+                "message": dict(delta, role="assistant")}],
                 usage={"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13})
             return self._send(200, "application/json", json.dumps(msg).encode())
         chunks = [
             dict(base, object="chat.completion.chunk", choices=[{
-                "index": 0, "delta": {"role": "assistant", "content": reply},
+                "index": 0, "delta": dict(delta, role="assistant"),
                 "finish_reason": None}]),
             dict(base, object="chat.completion.chunk", choices=[{
-                "index": 0, "delta": {}, "finish_reason": "stop"}]),
+                "index": 0, "delta": {}, "finish_reason": finish}]),
             dict(base, object="chat.completion.chunk", choices=[],
                  usage={"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13}),
         ]
@@ -195,5 +220,44 @@ PY
 pass "chat request system prompt contains AGENTS.md marker"
 [[ -n "$(find "$AGENT" -name '*.jsonl' -print -quit)" ]] \
   && pass "session file written to the mounted agent dir"
+
+# --- 2. vendored subagent extension matches the image's pi -------------------
+EX=/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/examples/extensions/subagent
+for f in index.ts agents.ts; do
+  docker run --rm --entrypoint cat "$IMAGE" "$EX/$f" >"$WORK/upstream-$f" \
+    || fail "image has no $EX/$f"
+  cmp -s "$WORK/upstream-$f" "$ROOT/agent-template/extensions/subagent/$f" \
+    || fail "agent-template/extensions/subagent/$f differs from the image's pi example; recopy it from $EX"
+done
+pass "agent-template/extensions/subagent matches the image's pi example"
+
+# --- 3. subagent tool: parent -> child pi (worker) -> parent -----------------
+: >"$WORK/llm.log"
+set +e
+OUT="$(tmo 180 docker run --rm \
+  --add-host host.microsandbox.internal:host-gateway \
+  -v "$AGENT:$AGENT" -e PI_CODING_AGENT_DIR="$AGENT" -e PI_OFFLINE=1 \
+  "$IMAGE" -p "run-subagent-test" --model "lmstudio/$MODEL_ID" </dev/null 2>"$WORK/pi-sub.err")"
+RC=$?
+set -e
+if [[ $RC -ne 0 ]]; then
+  echo "--- pi stderr ---" >&2; cat "$WORK/pi-sub.err" >&2
+  fail "pi (subagent run) exited with $RC"
+fi
+[[ "$OUT" == *"parent-got:"*"$REPLY"* ]] \
+  || fail "parent did not get the subagent's reply; got: $OUT (log: $(head -c 3000 "$WORK/llm.log"))"
+python3 -I - "$WORK/llm.log" <<'PY' || fail "no child request with the worker prompt and task (log: $(head -c 3000 "$WORK/llm.log"))"
+import json, sys
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    if not r["body"]:
+        continue
+    msgs = json.loads(r["body"]).get("messages", [])
+    text = json.dumps(msgs)
+    if "You are a worker agent" in text and "Task: child-task-9c1d" in text:
+        sys.exit(0)
+sys.exit(1)
+PY
+pass "subagent tool ran the worker agent in a child pi and returned its reply"
 
 echo "all integration checks passed"

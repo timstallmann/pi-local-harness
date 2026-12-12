@@ -19,6 +19,9 @@ agent-template/AGENTS.md   # shared instructions + memory conventions
 agent-template/models.json # LM Studio provider
 agent-template/settings.json
 agent-template/extensions/pibox-title.ts  # terminal tab title: session topic + working marker
+agent-template/extensions/subagent/       # pi's subagent example extension, verbatim from the pinned pi
+agent-template/agents/     # starter subagents (scout, planner, reviewer, worker)
+agent-template/prompts/    # subagent workflow prompts (/implement, /scout-and-plan, /implement-and-review)
 test/pibox.bats            # dry-run tests of the launcher (fake msb)
 test/integration.sh        # docker-based test of image + agent template
 README.md
@@ -150,6 +153,16 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   `/memory/topics/`; dated session notes under `/memory/sessions/`; only
   append to `index.md`; never store secrets; frontmatter + YYYY-MM-DD dates
   (compatible with an Obsidian vault). Keep the whole file under ~60 lines.
+- `extensions/subagent/{index,agents}.ts`: byte-for-byte copies of
+  `examples/extensions/subagent/` from the image's pi package (registers the
+  `subagent` tool; each subagent is a child `pi --mode json -p --no-session`
+  in the same VM, inheriting `PI_CODING_AGENT_DIR`). Recopy when bumping
+  `PI_VERSION`; `test/integration.sh` fails while they differ.
+- `agents/*.md`: pi's sample agents with the `model:` line removed, so a
+  subagent uses the dispatching session's model (a local-model session stays
+  local). `prompts/*.md`: pi's sample workflow prompts, unchanged.
+  Both are synced like `extensions/`, so they are pibox-owned: users add
+  their own agents under other names.
 
 ## Tests (runnable in a Linux CI box without KVM)
 
@@ -164,4 +177,8 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   runs the image with `--add-host host.microsandbox.internal:host-gateway`,
   agent dir from the template, and `pi -p "say hi" --model lmstudio/<id>`;
   asserts the stub got a chat request whose system prompt contains a marker
-  from AGENTS.md, and that pi printed the stub's reply.
+  from AGENTS.md, and that pi printed the stub's reply. Then checks the
+  vendored subagent extension equals the image's copy, and runs
+  `pi -p run-subagent-test`: the stub answers with a `subagent` tool call
+  (worker agent), the child pi's request must carry the worker prompt and
+  task, and the parent must print the child's reply.

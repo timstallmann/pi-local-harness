@@ -318,6 +318,19 @@ SH
   [ "$output" = "up to date" ]
 }
 
+@test "update with the real template installs the subagent extension, agents and prompts" {
+  pibox update
+  [ "$status" -eq 0 ]
+  A="$HOME/.pibox/agent"
+  for f in extensions/subagent/index.ts extensions/subagent/agents.ts \
+           agents/scout.md agents/planner.md agents/reviewer.md agents/worker.md \
+           prompts/implement.md prompts/scout-and-plan.md prompts/implement-and-review.md; do
+    [ -f "$A/$f" ]
+  done
+  # Starter agents inherit the session's model (no hosted model pinned).
+  ! grep -q '^model:' "$A"/agents/*.md
+}
+
 @test "auto-update: launch syncs template files; PIBOX_AUTO_UPDATE=0 skips; session diff stays clean" {
   tpl="$T/tpl"; mkdir -p "$tpl/extensions"; echo v2 > "$tpl/extensions/a.ts"
   export PIBOX_TEMPLATE_DIR="$tpl" PIBOX_AUTO_UPDATE=1
