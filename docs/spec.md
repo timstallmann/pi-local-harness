@@ -124,7 +124,7 @@ msb run --pull never -c $PIBOX_CPUS -m $PIBOX_RAM \
 Pi itself sets the terminal title (`π - <session name> - <project>`), which
 any tabbed terminal shows; the title passes through the VM's PTY unchanged.
 `agent-template/extensions/pibox-title.ts` names unnamed sessions (first
-words of the prompt, then an LLM-written topic) and adds a working/finished marker. No launcher support needed.
+words of the prompt, then an LLM-written topic, rechecked for drift every few prompts; a user-set name is never overwritten) and adds a working/finished marker. No launcher support needed.
 
 ## Image
 

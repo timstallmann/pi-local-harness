@@ -142,7 +142,9 @@ name.
 unnamed session after your first prompt (first words at once, then a short
 LLM-written topic from Haiku, or the session's own model if it isn't an
 Anthropic one) and puts the topic first, with a working (⠋) / finished (●)
-marker. `PIBOX_TITLE_MODEL=provider/id` picks another model, `off` skips the
+marker. It rechecks the topic on the 3rd prompt and every 5th after, and
+retitles if the session has drifted; a name you set with `/name` (or a
+resumed session's existing name) is never changed. `PIBOX_TITLE_MODEL=provider/id` picks another model, `off` skips the
 call; add it to `PIBOX_ENV` in your pibox config to pass it into the VM. `pibox init` copies it only into a fresh
 agent dir; to add it to an existing one:
 
