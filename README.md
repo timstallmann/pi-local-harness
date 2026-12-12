@@ -150,7 +150,20 @@ supported yet. Details: [docs/orca.md](docs/orca.md).
   With several sessions running at once, one session's snapshot can include
   another's changes. If pibox is killed before it can snapshot, the next
   session's "before" snapshot records the changes instead.
+- **Project folders can carry code onto your Mac.** Anything in a shared
+  folder that you later run on the Mac is a way out of the VM: `.git/config`
+  (`core.hooksPath`, `core.fsmonitor`, aliases), `.envrc`, `package.json`
+  scripts, `Makefile`, editor task files and so on. pibox mounts the
+  project's `.git/hooks` read-only (`PIBOX_PROTECT_GIT=0` turns that off) and
+  warns when a session changes `.git/config` or the hooks. It cannot protect
+  the rest, so review a session's changes (`git diff`, `git config --local -l`)
+  before running git, npm or make on the Mac.
 - **API keys you pass in** are visible inside the VM.
+- **The saved Claude sign-in is readable by the VM too.** `auth.json` holds a
+  refresh token, so a compromised session with internet access can copy it and
+  keep using your account after the VM is gone. An API key with a spend limit
+  is the lower-risk choice. If you suspect a leak, sign out in your Claude
+  account settings and run `pibox auth login anthropic --no-browser` again.
 - **Network:** everything on your Mac is blocked except LM Studio's port, plus
   Orca's hook port when started from Orca. Your local network is blocked too.
 - **Orca's status token** goes into the VM, and it can post status for any
