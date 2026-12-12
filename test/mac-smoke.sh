@@ -23,10 +23,13 @@ serve() { python3 -m http.server "$2" --bind "$1" --directory "$T/www" >/dev/nul
 mkdir -p "$T/www" "$T/agent" "$T/ws" "$T/mem" "$T/ro" "$T/rw"
 echo ok >"$T/www/ok"
 ALLOWED=$(freeport); BLOCKED=$(freeport); LAN=$(freeport); LAN6=$(freeport)
+ALLOWED6=$(freeport); BLOCKED6=$(freeport)
 serve 127.0.0.1 "$ALLOWED"
 serve 127.0.0.1 "$BLOCKED"
 serve 0.0.0.0 "$LAN"
 serve :: "$LAN6"
+serve ::1 "$ALLOWED6"   # host IPv6 loopback only
+serve ::1 "$BLOCKED6"
 sleep 1
 
 LANIP=$(ipconfig getifaddr en0 2>/dev/null || true)
@@ -38,7 +41,7 @@ PIBOX_AGENT_DIR="$T/agent"
 PIBOX_WORKSPACE="$T/ws"
 PIBOX_MEMORY_DIR="$T/mem"
 PIBOX_MOUNTS=("$T/ro" "$T/rw:rw")
-PIBOX_HOST_PORTS=($ALLOWED)
+PIBOX_HOST_PORTS=($ALLOWED $ALLOWED6)
 EOF
 
 # Each guest check prints "PASS name" or "FAIL name".
@@ -51,6 +54,8 @@ ck "runs as root"                     test "$(id -u)" = 0
 ck "internet (https)"                 get https://example.com
 ck "allowed host port"                get "http://$H:$ALLOWED/ok"
 no "other host loopback port"         get "http://$H:$BLOCKED/ok"
+ck "allowed port on host ::1 (IPv6)"  get -6 "http://$H:$ALLOWED6/ok"
+no "other port on host ::1 (IPv6)"    get -6 "http://$H:$BLOCKED6/ok"
 if [ -n "$LANIP" ]; then
   no "host LAN IP"                    get "http://$LANIP:$LAN/ok"
 fi
@@ -73,7 +78,7 @@ EOF
 
 echo "== guest checks (fresh VM)"
 out=$(cd "$T" && PIBOX_CONFIG="$T/config" "$PIBOX" --no-project shell -c \
-  "ALLOWED=$ALLOWED BLOCKED=$BLOCKED LAN=$LAN LAN6=$LAN6 LANIP='$LANIP' LANIP6='$LANIP6' GW='$GW'; $GUEST" </dev/null 2>&1) || true
+  "ALLOWED=$ALLOWED BLOCKED=$BLOCKED ALLOWED6=$ALLOWED6 BLOCKED6=$BLOCKED6 LAN=$LAN LAN6=$LAN6 LANIP='$LANIP' LANIP6='$LANIP6' GW='$GW'; $GUEST" </dev/null 2>&1) || true
 echo "$out"
 
 echo "== host checks"
