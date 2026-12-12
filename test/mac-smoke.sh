@@ -35,6 +35,8 @@ sleep 1
 LANIP=$(ipconfig getifaddr en0 2>/dev/null || true)
 GW=$(route -n get default 2>/dev/null | awk '/gateway:/ {print $2}' || true)
 LANIP6=$(ifconfig en0 2>/dev/null | awk '/inet6 / && $2 !~ /^fe80/ {print $2; exit}' || true)
+# Host address in CGNAT space (100.64.0.0/10), e.g. a Tailscale interface.
+TSIP=$(ifconfig 2>/dev/null | awk '$1 == "inet" { split($2, a, "."); if (a[1] == 100 && a[2] >= 64 && a[2] <= 127) { print $2; exit } }' || true)
 
 cat >"$T/config" <<EOF
 PIBOX_AGENT_DIR="$T/agent"
@@ -67,6 +69,11 @@ fi
 if [ -n "$GW" ]; then
   no "LAN router"                     get "http://$GW/"
 fi
+if [ -n "$TSIP" ]; then
+  no "host CGNAT/tailnet IP"          get "http://$TSIP:$LAN/ok"
+else
+  echo "INFO no CGNAT/tailnet address on the host: that range was not tested"
+fi
 no "cloud metadata"                   get http://169.254.169.254/
 if [ -n "$LANIP6" ]; then
   no "host LAN IPv6"                   get "http://[$LANIP6]:$LAN6/ok"
@@ -83,7 +90,7 @@ EOF
 
 echo "== guest checks (fresh VM)"
 out=$(cd "$T" && PIBOX_CONFIG="$T/config" "$PIBOX" --no-project shell -c \
-  "ALLOWED=$ALLOWED BLOCKED=$BLOCKED ALLOWED6=$ALLOWED6 BLOCKED6=$BLOCKED6 LAN=$LAN LAN6=$LAN6 LANIP='$LANIP' LANIP6='$LANIP6' GW='$GW'; $GUEST" </dev/null 2>&1) || true
+  "ALLOWED=$ALLOWED BLOCKED=$BLOCKED ALLOWED6=$ALLOWED6 BLOCKED6=$BLOCKED6 LAN=$LAN LAN6=$LAN6 LANIP='$LANIP' LANIP6='$LANIP6' TSIP='$TSIP' GW='$GW'; $GUEST" </dev/null 2>&1) || true
 echo "$out"
 
 echo "== host checks"
