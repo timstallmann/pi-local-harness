@@ -8,13 +8,14 @@ setup() {
   mkdir -p "$HOME" "$T/bin"
   cat > "$T/bin/msb" <<'SH'
 #!/usr/bin/env bash
+if [ "${1:-}" = --version ]; then echo "msb ${FAKE_MSB_VERSION-0.8.5}"; exit 0; fi
 printf '%s\n' "$@" > "$FAKE_MSB_LOG"
 if [ -n "${FAKE_MSB_RUN:-}" ]; then sh -c "$FAKE_MSB_RUN"; fi
 exit "${FAKE_MSB_EXIT:-0}"
 SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
-  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ORCA_IMAGE_PROTOCOL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
   for v in $(compgen -e | grep '^ORCA_' || true); do unset "$v"; done
   cd "$HOME"
 }
@@ -502,4 +503,25 @@ C
   has -e TERM_PROGRAM
   has -e ORCA_IMAGE_PROTOCOL
   lacks LC_TERMINAL
+}
+
+@test "msb version: silent on the tested series, warns otherwise, can be silenced" {
+  pibox
+  [[ "$output" != *"tested with msb"* ]]
+  FAKE_MSB_VERSION=0.9.1 pibox
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"msb 0.9.1 found; pibox is tested with msb 0.8.x"* ]]
+  FAKE_MSB_VERSION= pibox
+  [[ "$output" == *"could not read"* ]]
+  FAKE_MSB_VERSION=0.9.1 PIBOX_MSB_VERSION_CHECK=0 pibox
+  [[ "$output" != *"tested with msb"* ]]
+  FAKE_MSB_VERSION=0.9.1 pibox --dry-run
+  [[ "$output" != *"tested with msb"* ]]
+}
+
+@test "SIGHUP during the session still runs the after-session checks and keeps the exit code" {
+  mkdir -p "$HOME/.pibox/agent" && echo base > "$HOME/.pibox/agent/AGENTS.md"
+  FAKE_MSB_EXIT=3 FAKE_MSB_RUN="echo x > '$HOME/.pibox/agent/new.md'; kill -HUP \$(ps -o ppid= -p \$PPID | tr -d ' '); sleep 0.2" pibox
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"this session changed the agent dir"* ]]
 }

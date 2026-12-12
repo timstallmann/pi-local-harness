@@ -252,10 +252,24 @@ gitfp() {
   [ "$PROJECT" = 1 ] && [ -d "$here/.git" ] || return 0
   { cat "$here/.git/config"; (cd "$here/.git" && find hooks -type f -exec cksum {} + | sort); } 2>/dev/null | cksum
 }
+# msb is beta and its flags change: warn (once per run) outside the tested series.
+MSB_TESTED=0.8
+if [ "${PIBOX_MSB_VERSION_CHECK:-1}" = 1 ]; then
+  msbv=$(msb --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)
+  case $msbv in
+    "$MSB_TESTED".*) ;;
+    '') echo "pibox: could not read 'msb --version'; pibox is tested with msb $MSB_TESTED.x" >&2 ;;
+    *) echo "pibox: msb $msbv found; pibox is tested with msb $MSB_TESTED.x (PIBOX_MSB_VERSION_CHECK=0 hides this)" >&2 ;;
+  esac
+fi
 fp0=$(gitfp)
 snapshot "before session: changes made outside pibox (you, Orca)" >/dev/null
 rc=0
+# A closed terminal (SIGHUP) or Ctrl-C reaches msb as well; don't die before the
+# after-session checks below. (SIGTERM to pibox alone still skips them.)
+trap : HUP INT
 msb "${a[@]}" || rc=$?
+trap - HUP INT
 if [ "$(gitfp)" != "$fp0" ]; then
   echo "pibox: this session changed $here/.git/config or .git/hooks, which git runs on your Mac." >&2
   echo "pibox: review them before running git in $here ('git config --local -l', 'ls .git/hooks')" >&2
