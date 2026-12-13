@@ -15,7 +15,7 @@ exit "${FAKE_MSB_EXIT:-0}"
 SH
   chmod +x "$T/bin/msb"
   export PATH="$T/bin:$PATH" FAKE_MSB_LOG="$T/msb.args"
-  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_MAX_CONTEXT LM_STUDIO_API_KEY PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+  unset PIBOX_DRY_RUN PIBOX_LMSTUDIO_URL PIBOX_MAX_CONTEXT LM_STUDIO_API_KEY PIBOX_HISTORY PIBOX_HISTORY_DIR FAKE_MSB_RUN FAKE_MSB_VERSION PIBOX_MSB_VERSION_CHECK COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION LC_TERMINAL ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY BRAVE_API_KEY
   export PIBOX_AUTO_UPDATE=0 # tests that want it set it themselves
   cd "$HOME"
 }
@@ -167,6 +167,13 @@ protected() {
   has -w /shared/sub
 }
 
+@test "BRAVE_API_KEY is forwarded by default when set" {
+  export BRAVE_API_KEY=bsk-1
+  pibox
+  has -e BRAVE_API_KEY
+  lacks bsk-1
+}
+
 @test "env forwarded by name only when set" {
   export OPENAI_API_KEY=sk-1 GEMINI_API_KEY="" COLORTERM=truecolor
   pibox
@@ -316,6 +323,26 @@ SH
   [ -e "$HOME/.pibox/agent/extensions/orca-x.ts" ]
   PIBOX_TEMPLATE_DIR="$tpl" pibox update
   [ "$output" = "up to date" ]
+}
+
+@test "update with the real template installs the subagent extension, agents and prompts" {
+  pibox update
+  [ "$status" -eq 0 ]
+  A="$HOME/.pibox/agent"
+  for f in extensions/subagent/index.ts extensions/subagent/agents.ts \
+           agents/scout.md agents/planner.md agents/reviewer.md agents/worker.md \
+           prompts/implement.md prompts/scout-and-plan.md prompts/implement-and-review.md; do
+    [ -f "$A/$f" ]
+  done
+  # Base agents inherit the session's model; -sonnet/-haiku variants pin one.
+  for t in scout planner reviewer worker; do
+    ! grep -q '^model:' "$A/agents/$t.md"
+    grep -qx 'model: anthropic/claude-sonnet-5-5' "$A/agents/$t-sonnet.md"
+    grep -qx 'model: anthropic/claude-haiku-5-5' "$A/agents/$t-haiku.md"
+    grep -qx "name: $t-haiku" "$A/agents/$t-haiku.md"
+  done
+  # A ": " inside an unquoted YAML value makes pi skip the agent.
+  ! grep -E '^description: .*: ' "$A"/agents/*.md
 }
 
 @test "auto-update: launch syncs template files; PIBOX_AUTO_UPDATE=0 skips; session diff stays clean" {

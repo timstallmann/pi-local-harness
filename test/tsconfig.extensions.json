@@ -1,0 +1,23 @@
+{
+  "//": "Type check of agent-template/extensions. Run via test/typecheck.sh, which links the installed pi to test/.pi.",
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "lib": ["es2023", "dom"],
+    "types": ["node"],
+    "typeRoots": ["./.pi/node_modules/@types"],
+    "paths": {
+      "@earendil-works/pi-coding-agent": ["./.pi/dist/index.d.ts"],
+      "@earendil-works/pi-agent-core": ["./.pi/node_modules/@earendil-works/pi-agent-core/dist/index.d.ts"],
+      "@earendil-works/pi-ai": ["./.pi/dist/core/extensions/pi-ai-extension-view.d.ts"],
+      "@earendil-works/pi-tui": ["./.pi/node_modules/@earendil-works/pi-tui/dist/index.d.ts"],
+      "typebox": ["./.pi/node_modules/typebox/build/index.d.mts"]
+    }
+  },
+  "include": ["../agent-template/extensions/**/*.ts"]
+}

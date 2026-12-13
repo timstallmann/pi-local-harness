@@ -99,7 +99,7 @@ avoids both.
 
 Export the provider's key in your shell. pibox always passes
 `LM_STUDIO_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_OAUTH_TOKEN`,
-`OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GEMINI_API_KEY` when they are
+`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` and `BRAVE_API_KEY` (for web search) when they are
 exported. Add any other key's name to `PIBOX_ENV` in your config. Or sign in with `pibox auth login <provider> --no-browser`.
 
 ## Use
@@ -151,6 +151,74 @@ default) to copy new or changed files from the template's subfolders such as
 `extensions/` into `~/.pibox/agent`. That overwrites local edits to those
 files (recoverable via `pibox history -p`); top-level files like `AGENTS.md`
 are never touched. Set `PIBOX_AUTO_UPDATE=0` to only update on request.
+
+## Subagents
+
+The template includes Pi's own subagent extension (`agent-template/extensions/subagent/`,
+copied unchanged from the `examples/` of the pinned Pi version). It gives Pi a
+`subagent` tool that hands a task to another agent with a fresh context window,
+one agent at a time, several in parallel (up to 8, 4 at once), or as a chain.
+Each subagent is a separate `pi` process in the same VM, so it has the same
+shared folders and network rules as the session.
+
+- Agents live in `~/.pibox/agent/agents/`: `scout` (quick code search),
+  `planner` (writes a plan, changes nothing), `reviewer` (reviews code, only
+  reads) and `worker` (can do anything). Ask for them by name: "use scout to
+  find the auth code", "run two scouts in parallel...".
+- Workflow commands in `~/.pibox/agent/prompts/`: `/implement <task>`
+  (scout, then planner, then worker), `/scout-and-plan <task>`,
+  `/implement-and-review <task>`.
+- Each agent comes in three versions: `scout` uses the session's own
+  model, `scout-sonnet` runs on Claude Sonnet 5.5, `scout-haiku` on Claude
+  Haiku 5.5 (same for `planner`, `reviewer`, `worker`). The descriptions tell
+  the main model when to use which (Haiku for simple, well-defined tasks,
+  Sonnet for most, the session model when a task needs the strongest), so it
+  picks a model by picking an agent. You can also ask: "use scout-haiku to...".
+- The `-sonnet` and `-haiku` agents always call Anthropic, even from a
+  session on a local model; use the base agents (or say so) to stay local.
+  The workflow commands use the base agents.
+- To pin another model or change a prompt, copy an agent to a new file with
+  a new `name:` (e.g. `agents/scout-qwen.md` with
+  `model: lmstudio/<model-id>`). pibox overwrites its own `agents/` and
+  `prompts/` files on update, the same way it does `extensions/`.
+- Agents in a project's `.pi/agents/` are ignored unless you ask for them,
+  and Pi asks for confirmation before it runs them, because they are prompts
+  that come with the repository.
+- Each subagent's tokens are shown in its tool result but are not added to
+  the session's cost total.
+
+Existing setups get these files on the next launch (or `pibox update`).
+To turn it off, add `"extensions": ["-extensions/subagent/index.ts"]` to
+`~/.pibox/agent/settings.json`. (Deleting the folder doesn't last: auto-update
+puts it back on the next launch.)
+
+## Web browsing
+
+The template includes a `web` extension (`agent-template/extensions/web/`)
+with three tools:
+
+- `web_fetch`: fetches a URL and returns readable markdown. It tries a plain
+  HTTP fetch first and falls back to headless Chromium for pages that need
+  JavaScript. PDFs are converted with `pdftotext`. Images and other files
+  are saved under `/tmp/pibox-web/`; the model opens images with `read`.
+- `web_search`: searches the web. With `BRAVE_API_KEY` set (optional; get a
+  key for the [Brave Search API](https://brave.com/search/api/)) it uses
+  Brave. Without a key it scrapes Bing in headless Chromium, which may break
+  or get rate-limited; DuckDuckGo HTML is the last resort. `BRAVE_API_KEY` is
+  passed into the VM like the other keys when it is exported.
+- `browser`: an interactive headless Chromium (open, snapshot, click, type,
+  select, press, scroll, back, find, text, screenshot, close). Elements get
+  numbered refs that the other actions use. Screenshots go to vision models
+  inline; a full-page screenshot is saved whole, and only its top 2000px are
+  shown inline.
+
+The browser runs inside the VM, so it follows the network policy: internet
+yes, your Mac and LAN no. There is no persistent profile: cookies and logins
+vanish when the session ends. Don't log in to sites with real credentials.
+
+The image is about 400-500 MB bigger (Chromium and its libraries). Run
+`pibox build` after updating; `pibox update` (or auto-update) only syncs the
+extension source. With an older image the tools report missing dependencies.
 
 ## Security model
 
@@ -208,7 +276,11 @@ are never touched. Set `PIBOX_AUTO_UPDATE=0` to only update on request.
 ## Development
 
 ```bash
-shellcheck pibox image/pibox-entry test/integration.sh
+shellcheck pibox image/pibox-entry test/integration.sh test/typecheck.sh
+```
+
+```bash
+bash test/typecheck.sh   # strict tsc of agent-template/extensions; needs tsc and pi
 ```
 
 ```bash
@@ -224,4 +296,7 @@ folders for real. See [docs/testing-on-mac.md](docs/testing-on-mac.md).
 
 The bats tests fake `msb` and need no VM. `test/integration.sh` builds the
 image with Docker, then runs Pi in it against a fake LM Studio server, on
-Linux. Design notes are in [docs/](docs/).
+Linux; this includes a `web_fetch` through headless Chromium and
+`test/web-smoke.mjs` (offline checks of the web tools). Inside a pibox VM,
+which is the image, `PIBOX_TEST_LOCAL=1 bash test/integration.sh` runs the
+same checks without Docker. Design notes are in [docs/](docs/).

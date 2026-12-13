@@ -10,10 +10,24 @@ jobs:
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y shellcheck bats jq
       - name: shellcheck
-        run: shellcheck pibox image/pibox-entry test/integration.sh test/mac-smoke.sh
+        run: shellcheck pibox image/pibox-entry test/integration.sh test/mac-smoke.sh test/typecheck.sh
       - name: bats
         run: bats test/pibox.bats
-  # Builds the image and runs pi against a fake LM Studio server (needs Docker).
+  # Strict tsc of agent-template/extensions against the pinned pi's types.
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install pi (PI_VERSION from image/Dockerfile) and typescript
+        run: |
+          PI_VERSION="$(sed -n 's/^ARG PI_VERSION=//p' image/Dockerfile)"
+          npm install -g --ignore-scripts typescript@5 "@earendil-works/pi-coding-agent@${PI_VERSION}"
+      - run: bash test/typecheck.sh
+  # Builds the image and runs pi against a fake LM Studio server (needs Docker);
+  # also runs test/web-smoke.mjs in the image.
   integration:
     runs-on: ubuntu-latest
     steps:

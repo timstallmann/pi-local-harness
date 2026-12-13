@@ -15,12 +15,19 @@ pibox                      # launcher (bash; keep it readable, bash 3.2, shellch
 config.example             # sourced bash config, copied to ~/.config/pibox/config
 image/Dockerfile           # node:24-bookworm-slim + tools + pi (pinned)
 image/pibox-entry          # guest entrypoint: exec pi
+image/web/package.json     # npm deps for the web extension (+ lockfile), installed to /opt/pibox-web
 agent-template/AGENTS.md   # shared instructions + memory conventions
 agent-template/models.json # LM Studio provider
 agent-template/settings.json
 agent-template/extensions/pibox-title.ts  # terminal tab title: session topic + working marker
+agent-template/extensions/subagent/       # pi's subagent example extension, verbatim from the pinned pi
+agent-template/extensions/web/            # web_fetch, web_search, browser tools (headless Chromium)
+agent-template/agents/     # starter subagents (scout, planner, reviewer, worker; each also -sonnet, -haiku)
+agent-template/prompts/    # subagent workflow prompts (/implement, /scout-and-plan, /implement-and-review)
 test/pibox.bats            # dry-run tests of the launcher (fake msb)
 test/integration.sh        # docker-based test of image + agent template
+test/web-smoke.mjs         # offline checks of the web extension (runs in the image)
+test/typecheck.sh          # strict tsc of agent-template/extensions (test/tsconfig.extensions.json)
 README.md
 ```
 
@@ -33,7 +40,7 @@ PIBOX_WORKSPACE="$HOME/agent-workspace"   # -> /shared
 PIBOX_MEMORY_DIR="$HOME/agent-memory"     # -> /memory
 PIBOX_MOUNTS=()                           # "HOSTPATH[:ro|rw]" -> /mnt/<basename>; default ro
 PIBOX_ENV=()   # extra names; always passed too (when exported): LM_STUDIO_API_KEY
-               # ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+               # ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY BRAVE_API_KEY
 PIBOX_AUTO_UPDATE=1                        # sync template subfolders (extensions/...) into the agent dir each launch
 PIBOX_PROTECT_GIT=1                       # project mode: mount .git/hooks read-only
 PIBOX_HISTORY=1                           # snapshot the agent dir around sessions
@@ -130,7 +137,11 @@ words of the prompt, then an LLM-written topic, rechecked for drift every few pr
 ## Image
 
 `node:24-bookworm-slim`; apt: `bash ca-certificates git ripgrep curl
-python3 less procps openssh-client jq`; `npm install -g --ignore-scripts
+python3 less procps openssh-client jq poppler-utils`; `/opt/pibox-web`
+(`npm ci --omit=dev` from `image/web/`: playwright-core, jsdom, readability,
+turndown) plus Chromium headless shell via `playwright-core install
+--with-deps --only-shell chromium`, `PLAYWRIGHT_BROWSERS_PATH=/opt/pibox-web/browsers`
+(placed before the pi install so pi bumps keep the layer); `npm install -g --ignore-scripts
 @earendil-works/pi-coding-agent@${PI_VERSION}` (ARG, pinned to a concrete
 version, currently 1.9.1). Runs as root. `ENTRYPOINT ["/usr/local/bin/pibox-entry"]`.
 Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
@@ -150,10 +161,27 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   `/memory/topics/`; dated session notes under `/memory/sessions/`; only
   append to `index.md`; never store secrets; frontmatter + YYYY-MM-DD dates
   (compatible with an Obsidian vault). Keep the whole file under ~60 lines.
+- `extensions/subagent/{index,agents}.ts`: byte-for-byte copies of
+  `examples/extensions/subagent/` from the image's pi package (registers the
+  `subagent` tool; each subagent is a child `pi --mode json -p --no-session`
+  in the same VM, inheriting `PI_CODING_AGENT_DIR`). Recopy when bumping
+  `PI_VERSION`; `test/integration.sh` fails while they differ.
+- `agents/<type>.md` (scout, planner, reviewer, worker): pi's sample agents
+  with the `model:` line removed, so they use the dispatching session's model
+  (a local-model session stays local). `agents/<type>-sonnet.md` and
+  `<type>-haiku.md`: the same prompt and tools with `model:
+  anthropic/claude-{sonnet,haiku}-5-5`; the descriptions say when to pick each,
+  so the main model chooses a model by choosing an agent (the tool has no
+  model parameter). `prompts/*.md`: pi's sample workflow prompts, unchanged.
+  Both are synced like `extensions/`, so they are pibox-owned: users add
+  their own agents under other names.
 
 ## Tests (runnable in a Linux CI box without KVM)
 
-- `shellcheck pibox image/pibox-entry test/integration.sh`
+- `shellcheck pibox image/pibox-entry test/integration.sh test/typecheck.sh`
+- `test/typecheck.sh` — strict `tsc --noEmit` of `agent-template/extensions/**/*.ts`
+  against the type declarations of pi at the image's `PI_VERSION` (CI installs
+  it with npm); the tsconfig lives in `test/` so `pibox update` never syncs it.
 - `bats test/` — fake `msb` on PATH (or `--dry-run`) asserts the constructed
   args: mounts, same-path agent dir, project mode on/off, env forwarding
   only for exported vars, protected cwds,
@@ -164,4 +192,21 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   runs the image with `--add-host host.microsandbox.internal:host-gateway`,
   agent dir from the template, and `pi -p "say hi" --model lmstudio/<id>`;
   asserts the stub got a chat request whose system prompt contains a marker
-  from AGENTS.md, and that pi printed the stub's reply.
+  from AGENTS.md, and that pi printed the stub's reply. Then checks the
+  vendored subagent extension equals the image's copy, and runs
+  `pi -p run-subagent-test`: the stub answers with a `subagent` tool call
+  (worker agent), the child pi's request must carry the worker prompt and
+  task, and the parent must print the child's reply. Last, checks that
+  `/opt/pibox-web`, `pdftotext` and a headless Chromium launch work (offline).
+  Web tools: the first chat request must offer `web_fetch`, `web_search` and
+  `browser`; `pi -p run-web-test` gets a `web_fetch` `render: browser` call
+  for a page the stub serves, the tool result sent back must hold that page
+  as markdown (heading and link), and pi must exit 0 within 90s (Chromium must
+  not keep print mode alive). Then `test/web-smoke.mjs` runs in the image: it
+  loads the extension via jiti with pi's aliases and checks HTML to markdown,
+  `render: browser`, `normalizeUrl`, browser open/type/click on a local form,
+  stale refs, images from `web_fetch` saved to a file (never inline),
+  full-page screenshots (whole page on disk, top 1280x2000 inline), and no
+  tools when `/opt/pibox-web` is missing.
+  `PIBOX_TEST_LOCAL=1` runs all of this without Docker on a machine that is
+  the image (a pibox VM), with the stubs on 127.0.0.1.
