@@ -9,6 +9,8 @@
 #      image's pi (so a PI_VERSION bump flags a stale copy).
 #   3. the subagent tool works: the stub has the parent call it, a child pi
 #      runs the worker agent, and its reply comes back to the parent.
+#   4. the web tools' runtime is present: /opt/pibox-web, pdftotext, and
+#      headless Chromium launches (offline).
 #
 # Usage: bash test/integration.sh   (needs docker and python3)
 # Env:   PIBOX_TEST_IMAGE        image tag to build/test (default pibox:itest)
@@ -269,5 +271,20 @@ for line in open(sys.argv[1]):
 sys.exit(1)
 PY
 pass "subagent tool ran the worker agent in a child pi and returned its reply"
+
+# --- 4. web tools runtime: deps, pdftotext, headless Chromium ----------------
+docker run --rm --entrypoint test "$IMAGE" -f /opt/pibox-web/package.json \
+  || fail "/opt/pibox-web/package.json missing in the image"
+docker run --rm --entrypoint pdftotext "$IMAGE" -v >/dev/null 2>&1 \
+  || fail "pdftotext not working in the image"
+WEB_JS="const {createRequire}=require('module');
+const {chromium}=createRequire('/opt/pibox-web/package.json')('playwright-core');
+(async()=>{const b=await chromium.launch();const p=await b.newPage();
+await p.setContent('<title>ok</title>');console.log(await p.title());await b.close();})()
+.catch(e=>{console.error(e);process.exit(1);});"
+WEB_OUT="$(tmo 120 docker run --rm --entrypoint node "$IMAGE" -e "$WEB_JS" 2>"$WORK/web.err")" \
+  || { cat "$WORK/web.err" >&2; fail "headless Chromium did not launch"; }
+[[ "$WEB_OUT" == "ok" ]] || fail "Chromium page title was '$WEB_OUT', expected 'ok'"
+pass "web tools runtime: /opt/pibox-web, pdftotext, headless Chromium"
 
 echo "all integration checks passed"

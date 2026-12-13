@@ -21,7 +21,8 @@ PIBOX_MOUNTS=()
 
 # Host env vars passed into the sandbox by name, only if exported on the host.
 # Always passed: LM_STUDIO_API_KEY ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN
-# OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY. List any others here.
+# OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY BRAVE_API_KEY. List any
+# others here. BRAVE_API_KEY is optional: it gives web_search the Brave Search API.
 # LM_STUDIO_API_KEY: LM Studio's server key, if you turned on its API key
 # requirement (the agent template sends it; `pibox models` uses it too).
 # ANTHROPIC_OAUTH_TOKEN: a `claude setup-token` token, as an alternative to

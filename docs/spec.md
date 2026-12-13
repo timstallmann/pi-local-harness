@@ -15,11 +15,13 @@ pibox                      # launcher (bash; keep it readable, bash 3.2, shellch
 config.example             # sourced bash config, copied to ~/.config/pibox/config
 image/Dockerfile           # node:24-bookworm-slim + tools + pi (pinned)
 image/pibox-entry          # guest entrypoint: exec pi
+image/web/package.json     # npm deps for the web extension (+ lockfile), installed to /opt/pibox-web
 agent-template/AGENTS.md   # shared instructions + memory conventions
 agent-template/models.json # LM Studio provider
 agent-template/settings.json
 agent-template/extensions/pibox-title.ts  # terminal tab title: session topic + working marker
 agent-template/extensions/subagent/       # pi's subagent example extension, verbatim from the pinned pi
+agent-template/extensions/web/            # web_fetch, web_search, browser tools (headless Chromium)
 agent-template/agents/     # starter subagents (scout, planner, reviewer, worker; each also -sonnet, -haiku)
 agent-template/prompts/    # subagent workflow prompts (/implement, /scout-and-plan, /implement-and-review)
 test/pibox.bats            # dry-run tests of the launcher (fake msb)
@@ -36,7 +38,7 @@ PIBOX_WORKSPACE="$HOME/agent-workspace"   # -> /shared
 PIBOX_MEMORY_DIR="$HOME/agent-memory"     # -> /memory
 PIBOX_MOUNTS=()                           # "HOSTPATH[:ro|rw]" -> /mnt/<basename>; default ro
 PIBOX_ENV=()   # extra names; always passed too (when exported): LM_STUDIO_API_KEY
-               # ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY
+               # ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN OPENAI_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY BRAVE_API_KEY
 PIBOX_AUTO_UPDATE=1                        # sync template subfolders (extensions/...) into the agent dir each launch
 PIBOX_PROTECT_GIT=1                       # project mode: mount .git/hooks read-only
 PIBOX_HISTORY=1                           # snapshot the agent dir around sessions
@@ -133,7 +135,11 @@ words of the prompt, then an LLM-written topic, rechecked for drift every few pr
 ## Image
 
 `node:24-bookworm-slim`; apt: `bash ca-certificates git ripgrep curl
-python3 less procps openssh-client jq`; `npm install -g --ignore-scripts
+python3 less procps openssh-client jq poppler-utils`; `/opt/pibox-web`
+(`npm ci --omit=dev` from `image/web/`: playwright-core, jsdom, readability,
+turndown) plus Chromium headless shell via `playwright-core install
+--with-deps --only-shell chromium`, `PLAYWRIGHT_BROWSERS_PATH=/opt/pibox-web/browsers`
+(placed before the pi install so pi bumps keep the layer); `npm install -g --ignore-scripts
 @earendil-works/pi-coding-agent@${PI_VERSION}` (ARG, pinned to a concrete
 version, currently 1.9.1). Runs as root. `ENTRYPOINT ["/usr/local/bin/pibox-entry"]`.
 Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
@@ -185,4 +191,5 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   vendored subagent extension equals the image's copy, and runs
   `pi -p run-subagent-test`: the stub answers with a `subagent` tool call
   (worker agent), the child pi's request must carry the worker prompt and
-  task, and the parent must print the child's reply.
+  task, and the parent must print the child's reply. Last, checks that
+  `/opt/pibox-web`, `pdftotext` and a headless Chromium launch work (offline).

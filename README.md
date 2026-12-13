@@ -99,7 +99,7 @@ avoids both.
 
 Export the provider's key in your shell. pibox always passes
 `LM_STUDIO_API_KEY`, `ANTHROPIC_API_KEY`, `ANTHROPIC_OAUTH_TOKEN`,
-`OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GEMINI_API_KEY` when they are
+`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` and `BRAVE_API_KEY` (for web search) when they are
 exported. Add any other key's name to `PIBOX_ENV` in your config. Or sign in with `pibox auth login <provider> --no-browser`.
 
 ## Use
@@ -191,6 +191,31 @@ Existing setups get these files on the next launch (or `pibox update`).
 To turn it off, add `"extensions": ["-extensions/subagent/index.ts"]` to
 `~/.pibox/agent/settings.json`. (Deleting the folder doesn't last: auto-update
 puts it back on the next launch.)
+
+## Web browsing
+
+The template includes a `web` extension (`agent-template/extensions/web/`)
+with three tools:
+
+- `web_fetch`: fetches a URL and returns readable markdown. It tries a plain
+  HTTP fetch first and falls back to headless Chromium for pages that need
+  JavaScript. PDFs are converted with `pdftotext`.
+- `web_search`: searches the web. With `BRAVE_API_KEY` set (optional; get a
+  key for the [Brave Search API](https://brave.com/search/api/)) it uses
+  Brave. Without a key it scrapes Bing in headless Chromium, which may break
+  or get rate-limited; DuckDuckGo HTML is the last resort. `BRAVE_API_KEY` is
+  passed into the VM like the other keys when it is exported.
+- `browser`: an interactive headless Chromium (open, snapshot, click, type,
+  select, press, scroll, back, find, text, screenshot, close). Elements get
+  numbered refs that the other actions use.
+
+The browser runs inside the VM, so it follows the network policy: internet
+yes, your Mac and LAN no. There is no persistent profile: cookies and logins
+vanish when the session ends. Don't log in to sites with real credentials.
+
+The image is about 400-500 MB bigger (Chromium and its libraries). Run
+`pibox build` after updating; `pibox update` (or auto-update) only syncs the
+extension source. With an older image the tools report missing dependencies.
 
 ## Security model
 
