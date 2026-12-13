@@ -55,7 +55,14 @@ cleanup() {
   local pid
   for pid in ${PIDS[@]+"${PIDS[@]}"}; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  if [[ -n "${PIBOX_TEST_KEEP:-}" ]]; then echo "kept $WORK"; else rm -rf "$WORK"; fi
+  if [[ -n "${PIBOX_TEST_KEEP:-}" ]]; then echo "kept $WORK"; return 0; fi
+  # pi in the container runs as root, so files it wrote to the mounted agent
+  # dir (sessions/) may not be deletable by this user: remove them as root.
+  if ! rm -rf "$WORK" 2>/dev/null && [[ -z "$LOCAL" ]]; then
+    docker run --rm -v "$WORK:$WORK" --entrypoint rm "$IMAGE" -rf "$WORK/agent" >/dev/null 2>&1 || true
+    rm -rf "$WORK" 2>/dev/null || echo "warning: could not remove $WORK" >&2
+  fi
+  return 0
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
