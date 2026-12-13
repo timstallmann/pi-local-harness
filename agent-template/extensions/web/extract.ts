@@ -13,6 +13,27 @@ export interface Extracted {
 	textLength: number;
 	/** "article" when Readability found main content, else "page". */
 	mode: "article" | "page";
+	/** Set when the HTML was cut before extraction. */
+	note?: string;
+}
+
+/** HTML above this size (chars) is slimmed, then cut: jsdom on huge pages blocks the TUI for long. */
+const MAX_HTML = 2.5 * 1024 * 1024;
+
+/** Drops script/style/svg bodies and comments from oversized HTML, then cuts it at MAX_HTML. */
+function slimHtml(html: string): { html: string; note?: string } {
+	if (html.length <= MAX_HTML) return { html };
+	const slim = html
+		.replace(/<!--[\s\S]*?-->/g, "")
+		.replace(/<(script|style|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
+	if (slim.length <= MAX_HTML) return { html: slim };
+	let cut = slim.lastIndexOf("<", MAX_HTML);
+	if (cut < MAX_HTML - 10_000) cut = MAX_HTML;
+	const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)}MB`;
+	return {
+		html: slim.slice(0, cut),
+		note: `page HTML is ${mb(html.length)}; only the first ${mb(MAX_HTML)} (scripts and styles removed) was converted`,
+	};
 }
 
 const DROP = ["script", "style", "noscript", "template", "svg", "canvas", "iframe", "object", "embed", "link", "meta"];
@@ -89,8 +110,9 @@ function hasHeaderRow(table: any): boolean {
 	return first && Array.from(tr.childNodes as ArrayLike<any>).every((c: any) => c.nodeName === "TH");
 }
 
-export function htmlToMarkdown(html: string, url: string): Extracted {
+export function htmlToMarkdown(rawHtml: string, url: string): Extracted {
 	const { JSDOM, VirtualConsole, Readability } = deps();
+	const { html, note } = slimHtml(rawHtml);
 	// A silent virtual console: jsdom otherwise prints CSS parse errors to stderr (the TUI).
 	const dom = new JSDOM(html, { url, virtualConsole: new VirtualConsole() });
 	try {
@@ -131,7 +153,7 @@ export function htmlToMarkdown(html: string, url: string): Extracted {
 			.replace(/\n{3,}/g, "\n\n")
 			.trim();
 		const textLength = markdown.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").length;
-		return { title, markdown, textLength, mode };
+		return { title, markdown, textLength, mode, note };
 	} finally {
 		dom.window.close();
 	}

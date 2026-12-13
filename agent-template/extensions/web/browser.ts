@@ -6,28 +6,76 @@
  * dir): no cookies, logins or history survive the context, let alone the VM.
  */
 
+import { open, stat } from "node:fs/promises";
 import { deps } from "./deps.ts";
 
 const NAV_TIMEOUT = 30_000;
+/** Largest response body the web tools read (fast fetch and browser alike). */
+export const MAX_BODY = 10 * 1024 * 1024;
+
+/** A response too large to read in the browser; the caller falls back to a capped fetch. */
+export class TooLargeError extends Error {}
+
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)}MB`;
 
 export class BrowserManager {
 	private browser: any;
 	private launching: Promise<any> | undefined;
+	/** Chromium's child process; ref'd only while a tool uses it (see use()). */
+	private proc: any;
+	private busy = 0;
 	userAgent = "";
+
+	/**
+	 * Runs fn while holding Chromium's process and pipes ref'd. When idle they
+	 * are unref'd, so a launched browser never keeps Node (e.g. `pi -p`, a
+	 * subagent child) alive; Playwright kills it in its process 'exit' hook.
+	 */
+	async use<T>(fn: () => Promise<T>): Promise<T> {
+		this.busy++;
+		this.applyRef();
+		try {
+			return await fn();
+		} finally {
+			this.busy--;
+			this.applyRef();
+		}
+	}
+
+	private applyRef(): void {
+		const p = this.proc;
+		if (!p) return;
+		const m = this.busy > 0 ? "ref" : "unref";
+		try {
+			p[m]();
+			for (const s of p.stdio ?? []) s?.[m]?.();
+		} catch {
+			/* best effort */
+		}
+	}
 
 	async get(): Promise<any> {
 		if (this.browser?.isConnected()) return this.browser;
 		if (!this.launching) {
 			this.launching = (async () => {
 				const { chromium } = deps().playwright;
-				const browser = await chromium.launch({ headless: true });
+				const browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"] });
 				const major = String(browser.version()).split(".")[0];
 				// Headless Chromium announces itself as "HeadlessChrome", which many sites block.
 				this.userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+				// Playwright does not expose the process of a launched browser; find it among
+				// Node's handles (the newest Chromium started with a debugging pipe).
+				const procs = ((process as any)._getActiveHandles?.() ?? []).filter(
+					(h: any) => h?.exitCode === null && h.spawnargs?.includes?.("--remote-debugging-pipe"),
+				);
+				const proc = procs[procs.length - 1];
 				browser.on("disconnected", () => {
 					if (this.browser === browser) this.browser = undefined;
+					if (this.proc === proc) this.proc = undefined;
 				});
 				this.browser = browser;
+				this.proc = proc;
+				this.applyRef();
 				return browser;
 			})().finally(() => {
 				this.launching = undefined;
@@ -51,7 +99,9 @@ export class BrowserManager {
 	async close(): Promise<void> {
 		const b = this.browser;
 		this.browser = undefined;
-		await b?.close().catch(() => {});
+		if (!b) return;
+		// A wedged browser must not stall shutdown: give it 5s, then let the exit hook kill it.
+		await Promise.race([b.close().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]);
 	}
 }
 
@@ -62,8 +112,8 @@ export async function settle(page: any, ms = 3000): Promise<void> {
 }
 
 /** Bot-check interstitials that usually clear by themselves in a real browser. */
-async function waitOutChallenge(page: any): Promise<void> {
-	for (let i = 0; i < 8; i++) {
+async function waitOutChallenge(page: any, signal?: AbortSignal): Promise<void> {
+	for (let i = 0; i < 8 && !signal?.aborted; i++) {
 		const title = await page.title().catch(() => "");
 		if (!/just a moment|attention required|checking your browser|please wait/i.test(title)) return;
 		await page.waitForTimeout(1000);
@@ -71,17 +121,18 @@ async function waitOutChallenge(page: any): Promise<void> {
 }
 
 /** goto with one retry: a page still busy with its own navigation aborts ours. */
-export async function gotoPage(page: any, url: string): Promise<any> {
+export async function gotoPage(page: any, url: string, signal?: AbortSignal): Promise<any> {
 	let response: any;
 	try {
 		response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
 	} catch (e: any) {
-		if (!/ERR_ABORTED|interrupted by another navigation/i.test(String(e?.message))) throw e;
+		if (signal?.aborted || !/ERR_ABORTED|interrupted by another navigation/i.test(String(e?.message))) throw e;
 		await page.waitForTimeout(500);
 		response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
 	}
+	if (signal?.aborted) return response;
 	await settle(page);
-	await waitOutChallenge(page);
+	await waitOutChallenge(page, signal);
 	return response;
 }
 
@@ -94,7 +145,20 @@ export interface Rendered {
 	 * Set when the URL is not an HTML page: a download (e.g. a PDF behind a bot
 	 * check) or a resource Chromium shows in a viewer (JSON, text, images).
 	 */
-	file?: { body: Buffer; contentType: string; filename: string };
+	file?: { body: Buffer; contentType: string; filename: string; capped: boolean };
+}
+
+/** Reads at most MAX_BODY bytes of a file. */
+async function readCapped(file: string): Promise<{ body: Buffer; capped: boolean }> {
+	const size = (await stat(file)).size;
+	const fh = await open(file, "r");
+	try {
+		const body = Buffer.alloc(Math.min(size, MAX_BODY));
+		await fh.read(body, 0, body.length, 0);
+		return { body, capped: size > MAX_BODY };
+	} finally {
+		await fh.close();
+	}
 }
 
 /**
@@ -107,35 +171,58 @@ export async function renderHtml(mgr: BrowserManager, url: string, signal?: Abor
 	const abort = () => context.close().catch(() => {});
 	signal?.addEventListener("abort", abort, { once: true });
 	try {
+		if (signal?.aborted) throw new Error("cancelled");
 		await context.route("**/*", (route: any) => {
 			const t = route.request().resourceType();
 			return ["image", "media", "font"].includes(t) ? route.abort() : route.continue();
 		});
 		const page = await context.newPage();
+		// Size of the latest main-frame response, to refuse huge downloads early.
+		let navLength = 0;
+		page.on("response", (r: any) => {
+			if (r.frame() === page.mainFrame() && r.request().isNavigationRequest()) {
+				navLength = Number(r.headers()["content-length"]) || 0;
+			}
+		});
 		const download = page.waitForEvent("download", { timeout: NAV_TIMEOUT + 15_000 }).catch(() => undefined);
 		let response: any;
 		try {
-			response = await gotoPage(page, url);
+			response = await gotoPage(page, url, signal);
 		} catch (e: any) {
 			if (!/download is starting/i.test(String(e?.message))) throw e;
 			const d = await download;
-			const file = d && (await d.path());
-			if (!file) throw e;
-			const { readFile } = await import("node:fs/promises");
-			return {
-				html: "",
-				url: d.url(),
-				status: 200,
-				title: "",
-				file: { body: await readFile(file), contentType: "", filename: d.suggestedFilename() },
-			};
+			if (!d) throw e;
+			if (navLength > MAX_BODY) {
+				await d.cancel().catch(() => {});
+				throw new TooLargeError(`download is ${mb(navLength)}, over the ${mb(MAX_BODY)} limit`);
+			}
+			let timer: NodeJS.Timeout | undefined;
+			const file: string | null = await Promise.race([
+				d.path(),
+				new Promise<null>((r) => {
+					timer = setTimeout(() => r(null), 60_000);
+				}),
+			]).finally(() => clearTimeout(timer));
+			if (!file) {
+				await d.cancel().catch(() => {});
+				throw new Error("download did not finish within 60s");
+			}
+			const { body, capped } = await readCapped(file);
+			return { html: "", url: d.url(), status: 200, title: "", file: { body, capped, contentType: "", filename: d.suggestedFilename() } };
 		}
 		const status = response?.status() ?? 0;
-		const contentType = String((await response?.allHeaders().catch(() => ({})))?.["content-type"] ?? "");
+		const headers = (await response?.allHeaders().catch(() => ({}))) ?? {};
+		const contentType = String(headers["content-type"] ?? "");
 		// Same document as the response (no client-side redirect since) and not HTML.
 		if (contentType && !/html/i.test(contentType) && response.url() === page.url()) {
-			const body = await response.body().catch(() => undefined);
-			if (body) return { html: "", url: page.url(), status, title: "", file: { body, contentType, filename: "" } };
+			const length = Number(headers["content-length"]) || 0;
+			if (length > MAX_BODY) throw new TooLargeError(`response is ${mb(length)}, over the ${mb(MAX_BODY)} limit`);
+			const body: Buffer | undefined = await response.body().catch(() => undefined);
+			if (body) {
+				const capped = body.length > MAX_BODY;
+				const file = { body: capped ? body.subarray(0, MAX_BODY) : body, contentType, filename: "", capped };
+				return { html: "", url: page.url(), status, title: "", file };
+			}
 		}
 		return { html: await page.content(), url: page.url(), status, title: await page.title() };
 	} finally {
@@ -159,6 +246,8 @@ export interface SnapshotOptions {
 	maxChars: number;
 	/** Only list interactive elements whose text matches (case-insensitive), page-wide. */
 	find?: string;
+	/** Highest ref handed out so far in this browser session; new refs continue above it. */
+	lastRef: number;
 }
 
 export interface SnapshotResult {
@@ -168,12 +257,15 @@ export interface SnapshotResult {
 	pageHeight: number;
 	viewportHeight: number;
 	refs: number;
+	/** Highest ref now in use (pass back as lastRef next time). */
+	lastRef: number;
 }
 
 // Runs inside the page. Must be self-contained (serialised by Playwright).
 function snapshotInPage(opts: SnapshotOptions): SnapshotResult {
 	const w = window as any;
-	w.__piboxRefSeq = w.__piboxRefSeq || 0;
+	// Refs never repeat within a session: a ref from an earlier page cannot hit an element on this one.
+	w.__piboxRefSeq = Math.max(w.__piboxRefSeq || 0, opts.lastRef);
 	const vh = window.innerHeight;
 	const top = opts.full || opts.find ? -Infinity : -50;
 	const bottom = opts.full || opts.find ? Infinity : vh * 2;
@@ -387,6 +479,7 @@ function snapshotInPage(opts: SnapshotOptions): SnapshotResult {
 		pageHeight: Math.round(document.documentElement.scrollHeight),
 		viewportHeight: vh,
 		refs,
+		lastRef: w.__piboxRefSeq,
 	};
 }
 

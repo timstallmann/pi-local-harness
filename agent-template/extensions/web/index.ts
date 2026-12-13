@@ -13,15 +13,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { BrowserManager, gotoPage, renderHtml, settle, snapshot } from "./browser.ts";
-import { MissingDepsError } from "./deps.ts";
+import { BrowserManager, gotoPage, MAX_BODY, renderHtml, settle, snapshot, TooLargeError } from "./browser.ts";
+import { depsInstalled, MissingDepsError, WEB_DIR } from "./deps.ts";
 import { type Extracted, htmlToMarkdown, needsBrowser } from "./extract.ts";
+import { b64Length, imageSize, MAX_IMAGE_B64, MAX_IMAGE_SIDE } from "./image.ts";
 import { DEFAULT_UA, formatResults, webSearch } from "./search.ts";
 
 const TMP = "/tmp/pibox-web";
 const FETCH_TIMEOUT = 20_000;
-const MAX_BODY = 10 * 1024 * 1024;
-const MAX_IMAGE = 5 * 1024 * 1024;
 const MAX_LINES = 800;
 const maxBytes = () => Number(process.env.PIBOX_WEB_MAX_BYTES) || 20_000;
 
@@ -31,10 +30,26 @@ const maxBytes = () => Number(process.env.PIBOX_WEB_MAX_BYTES) || 20_000;
 
 const shortHash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 8);
 
-function normalizeUrl(raw: string): string {
+const KNOWN_SCHEME = /^(https?|ftp|file|data|javascript|mailto|about|chrome|blob|view-source):/i;
+
+/** Adds a scheme when missing: http for local hosts, else https. "host:port" is not a scheme. */
+export function normalizeUrl(raw: string): string {
 	const s = raw.trim();
-	if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
-	return `https://${s.replace(/^\/\//, "")}`;
+	if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) || KNOWN_SCHEME.test(s)) return s;
+	const rest = s.replace(/^\/\//, "");
+	const host = rest
+		.split(/[/?#]/)[0]
+		.replace(/^[^@]*@/, "")
+		.replace(/:\d*$/, "")
+		.toLowerCase();
+	const local =
+		host === "localhost" ||
+		host.endsWith(".localhost") ||
+		host.endsWith(".internal") ||
+		/^127\.\d+\.\d+\.\d+$/.test(host) ||
+		host === "0.0.0.0" ||
+		host === "[::1]";
+	return `${local ? "http" : "https"}://${rest}`;
 }
 
 function hostOf(url: string): string {
@@ -190,7 +205,6 @@ async function webFetch(
 	rawUrl: string,
 	render: "auto" | "fast" | "browser",
 	signal: AbortSignal | undefined,
-	modelSeesImages: boolean,
 ): Promise<ToolOut<FetchDetails>> {
 	const url = normalizeUrl(rawUrl);
 	if (!/^https?:/i.test(url)) throw new Error(`web_fetch only supports http(s) URLs, got: ${rawUrl}`);
@@ -209,6 +223,7 @@ async function webFetch(
 	): Promise<ToolOut<FetchDetails>> => {
 		const extra: string[] = [];
 		if (status && (status < 200 || status >= 300)) extra.push(`Status: HTTP ${status} (content shown anyway)`);
+		note = [note, ex.note].filter(Boolean).join("; ") || undefined;
 		if (note) extra.push(`Note: ${note}`);
 		const full = `${pageHeader(ex.title, finalUrl, `${via}, ${ex.mode}`, extra)}\n\n${ex.markdown || "(no readable text)"}`;
 		const t = await truncatePage(full, finalUrl);
@@ -239,9 +254,8 @@ async function webFetch(
 				mime = pdf ? "application/pdf" : "application/octet-stream";
 			}
 			return bodyResult(
-				{ url, finalUrl: r.url, status: r.status, mime, contentType: contentType || mime, buf: body, capped: false, via: "browser" },
+				{ url, finalUrl: r.url, status: r.status, mime, contentType: contentType || mime, buf: body, capped: r.file.capped, via: "browser" },
 				signal,
-				modelSeesImages,
 			);
 		}
 		return htmlResult(r.html, r.url, r.status, "browser", note);
@@ -253,8 +267,10 @@ async function webFetch(
 		} catch (e) {
 			if (signal?.aborted) throw new Error("web_fetch cancelled");
 			if (e instanceof MissingDepsError) throw e;
-			// Downloads (PDFs, files) do not render; the fast path handles them.
-			if (!/download/i.test(errText(e))) throw new Error(`web_fetch: browser could not load ${url}: ${errText(e)}`);
+			// Downloads (PDFs, files) and huge files do not render; the fast path handles them.
+			if (!(e instanceof TooLargeError) && !/download/i.test(errText(e))) {
+				throw new Error(`web_fetch: browser could not load ${url}: ${errText(e)}`);
+			}
 		}
 	}
 
@@ -315,9 +331,8 @@ async function webFetch(
 		return finish(ex, finalUrl, status, mime, "fast", capped ? `body cut at ${formatSize(MAX_BODY)}` : undefined);
 	}
 
-	return bodyResult({ url, finalUrl, status, mime, contentType, buf, capped, via: "fast" }, signal, modelSeesImages);
+	return bodyResult({ url, finalUrl, status, mime, contentType, buf, capped, via: "fast" }, signal);
 }
-
 
 interface Body {
 	url: string;
@@ -330,8 +345,8 @@ interface Body {
 	via: "fast" | "browser";
 }
 
-/** Non-HTML responses: JSON, text, PDF, images, other files. */
-async function bodyResult(b: Body, signal: AbortSignal | undefined, modelSeesImages: boolean): Promise<ToolOut<FetchDetails>> {
+/** Non-HTML responses: JSON, text, PDF, images (saved, never inline), other files. */
+async function bodyResult(b: Body, signal: AbortSignal | undefined): Promise<ToolOut<FetchDetails>> {
 	const { url, finalUrl, status, mime, contentType, buf, capped, via } = b;
 	const statusExtra = status < 200 || status >= 300 ? [`Status: HTTP ${status} (content shown anyway)`] : [];
 	const cappedExtra = capped ? [`Note: body cut at ${formatSize(MAX_BODY)}`] : [];
@@ -388,14 +403,19 @@ async function bodyResult(b: Body, signal: AbortSignal | undefined, modelSeesIma
 		};
 	}
 
-	// Images
+	// Images: never inline (a big image fills the context); the model opens the file with read.
 	if (mime.startsWith("image/")) {
-		const inline = modelSeesImages && buf.length < MAX_IMAGE && /^image\/(png|jpeg|gif|webp)$/.test(mime) && !capped;
-		const line = `Image ${mime}, ${sizeNote}, from ${finalUrl}; saved to ${saved}`;
+		const size = imageSize(buf);
+		const dims = size?.width && size.height ? `, ${size.width}x${size.height}` : "";
+		const how =
+			mime === "image/svg+xml"
+				? "use read to see its SVG source"
+				: /^image\/(png|jpeg|gif|webp|bmp)$/.test(mime) && !capped
+					? "use read to view it"
+					: "read cannot display it";
+		const line = `Image ${mime}, ${sizeNote}${dims}, saved to ${saved}; ${how}.\nURL: ${finalUrl}`;
 		return {
-			content: inline
-				? [{ type: "text", text: line }, { type: "image", data: buf.toString("base64"), mimeType: mime }]
-				: [{ type: "text", text: modelSeesImages ? line : `${line} (this model cannot view images)` }],
+			content: [{ type: "text", text: line }],
 			details: { ...base, kind: "image", title: "", truncated: false, savedPath: saved },
 		};
 	}
@@ -444,6 +464,8 @@ class BrowserSession {
 	page: any;
 	notes: string[] = [];
 	shots = 0;
+	/** Highest snapshot ref so far; never reset, so stale refs never match. */
+	lastRef = 0;
 
 	constructor(private mgr: BrowserManager) {}
 
@@ -549,7 +571,8 @@ async function pageView(
 		await settle(page);
 	}
 	const maxChars = opts.full ? 20_000 : 8000;
-	const snap = await snapshot(page, { full: !!opts.full, maxChars, find: opts.find });
+	const snap = await snapshot(page, { full: !!opts.full, maxChars, find: opts.find, lastRef: session.lastRef });
+	session.lastRef = Math.max(session.lastRef, snap.lastRef);
 	const title = await page.title().catch(() => "");
 	const notes = [...(opts.notes ?? []), ...session.takeNotes()];
 	const header = [
@@ -572,10 +595,72 @@ async function pageView(
 	};
 }
 
+/** Tallest full-page screenshot saved to disk (bounds Chromium's memory). */
+const MAX_FULL_HEIGHT = 20_000;
+/** Tallest part of a full-page screenshot shown inline: pi downsizes big images until they are unreadable. */
+const MAX_INLINE_HEIGHT = 2000;
+
+/** JPEG of a page region (or the viewport), at a quality low enough for the inline limit (5MB base64). */
+async function jpeg(page: any, clip?: { x: number; y: number; width: number; height: number }): Promise<Buffer> {
+	const opts = clip ? { type: "jpeg", fullPage: true, clip } : { type: "jpeg" };
+	let buf: Buffer = await page.screenshot({ ...opts, quality: 70 });
+	for (const quality of [50, 30]) {
+		if (b64Length(buf.length) <= MAX_IMAGE_B64) break;
+		buf = await page.screenshot({ ...opts, quality });
+	}
+	return buf;
+}
+
+/** Whether a screenshot is within the inline image limits (5MB base64, 8000px sides). */
+function fitsInline(buf: Buffer): boolean {
+	const size = imageSize(buf);
+	return b64Length(buf.length) <= MAX_IMAGE_B64 && !!size && size.width <= MAX_IMAGE_SIDE && size.height <= MAX_IMAGE_SIDE;
+}
+
+/**
+ * Screenshot: the viewport, or with full the whole page (up to MAX_FULL_HEIGHT)
+ * saved to disk while only its top MAX_INLINE_HEIGHT px are returned inline.
+ */
+async function screenshot(
+	page: any,
+	full: boolean,
+	n: number,
+): Promise<{ inline: Buffer; file: string; text: string; inlineNote: string }> {
+	const dir = path.join(TMP, "shots");
+	await mkdir(dir, { recursive: true });
+	if (!full) {
+		const inline = await jpeg(page);
+		const file = path.join(dir, `shot-${n}.jpg`);
+		await writeFile(file, inline);
+		return { inline, file, text: `Screenshot of the viewport saved to ${file}.`, inlineNote: "" };
+	}
+	const size: { w: number; h: number } = await page.evaluate(() => ({
+		w: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth ?? 0),
+		h: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
+	}));
+	const vw: number = page.viewportSize()?.width ?? 1280;
+	const width = Math.max(1, Math.min(size.w, MAX_IMAGE_SIDE));
+	const height = Math.max(1, Math.min(size.h, MAX_FULL_HEIGHT));
+	const file = path.join(dir, `shot-${n}-full.jpg`);
+	const whole: Buffer = await page.screenshot({ type: "jpeg", quality: 70, fullPage: true, clip: { x: 0, y: 0, width, height } });
+	await writeFile(file, whole);
+	const inlineWidth = Math.min(width, vw);
+	const inlineHeight = Math.min(height, MAX_INLINE_HEIGHT);
+	const inline = await jpeg(page, { x: 0, y: 0, width: inlineWidth, height: inlineHeight });
+	const cut = width < size.w || height < size.h ? ` (page is ${size.w}x${size.h}; cut at ${width}x${height})` : "";
+	const text = `Full page ${width}x${height} saved to ${file}${cut}; read shows it downsized.`;
+	let inlineNote = "";
+	if (inlineWidth < width) inlineNote += ` Inline: left ${inlineWidth}px, top ${inlineHeight}px.`;
+	else if (inlineHeight < height) inlineNote += ` Inline: top ${inlineHeight}px.`;
+	if (inlineHeight < height) inlineNote += " Scroll (browser scroll) and take more screenshots to see further down.";
+	return { inline, file, text, inlineNote };
+}
+
 async function browserAction(
 	session: BrowserSession,
 	p: { action: Action; url?: string; ref?: number; text?: string; key?: string; submit?: boolean; full?: boolean },
 	modelSeesImages: boolean,
+	signal?: AbortSignal,
 ): Promise<ToolOut<BrowserDetails>> {
 	const { action } = p;
 	if (action === "close") {
@@ -589,7 +674,7 @@ async function browserAction(
 		const page = await session.ensure(true);
 		let status = 0;
 		try {
-			const res = await gotoPage(page, url);
+			const res = await gotoPage(page, url, signal);
 			status = res?.status() ?? 0;
 		} catch (e) {
 			throw new Error(`browser: could not open ${url}: ${errText(e)}`);
@@ -709,6 +794,7 @@ async function browserAction(
 			await settle(page);
 			const ex = htmlToMarkdown(await page.content(), page.url());
 			const notes = session.takeNotes();
+			if (ex.note) notes.push(ex.note);
 			const full = `${pageHeader(ex.title, page.url(), `browser, ${ex.mode}`, notes.map((n) => `Note: ${n}`))}\n\n${ex.markdown || "(no readable text)"}`;
 			const t = await truncatePage(full, page.url());
 			return {
@@ -718,25 +804,17 @@ async function browserAction(
 		}
 		case "screenshot": {
 			await settle(page);
-			const height: number = await page.evaluate(() => document.documentElement.scrollHeight);
-			const opts: any = { type: "jpeg", quality: 70, fullPage: !!p.full };
-			let note = "";
-			if (p.full && height > 8000) {
-				const width: number = await page.evaluate(() => document.documentElement.scrollWidth);
-				opts.clip = { x: 0, y: 0, width, height: 8000 };
-				note = ` (page is ${height}px tall; cut at 8000px)`;
-			}
-			const buf: Buffer = await page.screenshot(opts);
-			await mkdir(path.join(TMP, "shots"), { recursive: true });
-			const file = path.join(TMP, "shots", `shot-${++session.shots}.jpg`);
-			await writeFile(file, buf);
+			const shot = await screenshot(page, !!p.full, ++session.shots);
 			const notes = session.takeNotes();
-			const line = `Screenshot of ${page.url()} saved to ${file}${note}${notes.map((n) => `\nNote: ${n}`).join("")}`;
+			const inline = modelSeesImages && fitsInline(shot.inline);
+			let line = `${shot.text}${inline ? shot.inlineNote : ""}\nURL: ${page.url()}${notes.map((n) => `\nNote: ${n}`).join("")}`;
+			if (!modelSeesImages) line += "\n(This model cannot view images; use snapshot or text instead.)";
+			else if (!inline) line += "\n(Too large to show inline; use snapshot or text instead.)";
 			return {
-				content: modelSeesImages
-					? [{ type: "text", text: line }, { type: "image", data: buf.toString("base64"), mimeType: "image/jpeg" }]
-					: [{ type: "text", text: `${line}\n(This model cannot view images; use snapshot or text instead.)` }],
-				details: { action, url: page.url(), title: await page.title().catch(() => ""), savedPath: file, notes },
+				content: inline
+					? [{ type: "text", text: line }, { type: "image", data: shot.inline.toString("base64"), mimeType: "image/jpeg" }]
+					: [{ type: "text", text: line }],
+				details: { action, url: page.url(), title: await page.title().catch(() => ""), savedPath: shot.file, notes },
 			};
 		}
 		default:
@@ -771,6 +849,21 @@ const lineCount = (r: any) => firstText(r).split("\n").length;
 // ---------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI) {
+	// Image older than this extension (after `pibox update` without `pibox build`): register
+	// nothing, so the system prompt does not steer the model away from curl.
+	if (!depsInstalled()) {
+		pi.on("session_start", (_event, ctx) => {
+			const g = globalThis as { __piboxWebWarned?: boolean };
+			if (!ctx.hasUI || g.__piboxWebWarned) return;
+			g.__piboxWebWarned = true;
+			ctx.ui.notify(
+				`Web tools disabled: ${WEB_DIR} is missing (the pibox image is older than the extension). Run \`pibox build\` on the Mac.`,
+				"warning",
+			);
+		});
+		return;
+	}
+
 	const mgr = new BrowserManager();
 	const session = new BrowserSession(mgr);
 	const seesImages = (ctx: any) => !!ctx?.model?.input?.includes?.("image");
@@ -781,18 +874,20 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Fetch a URL and return readable markdown (HTML), pretty JSON, plain text, or PDF text. " +
 			"render: auto (default; uses a headless browser if the page needs JavaScript), fast (no browser), browser. " +
+			"Images and other files are saved to a file (open images with read). " +
 			`Long pages are cut to ~${Math.round(maxBytes() / 1000)}KB; the full text is saved to a file.`,
 		promptSnippet: "Fetch a web page as readable markdown (renders JavaScript when needed)",
 		promptGuidelines: [
 			"Use web_fetch instead of curl/wget via bash to read web pages; it returns readable markdown and renders JavaScript when needed.",
 			"When web_fetch says the output was truncated, use the read tool with offset on the saved file to read further.",
+			"web_fetch saves images to a file instead of showing them; open them with read.",
 		],
 		parameters: Type.Object({
 			url: Type.String({ description: "http(s) URL" }),
 			render: Type.Optional(StringEnum(["auto", "fast", "browser"] as const, { description: "default auto" })),
 		}),
-		async execute(_id, params, signal, _onUpdate, ctx) {
-			return webFetch(mgr, params.url, params.render ?? "auto", signal, seesImages(ctx));
+		async execute(_id, params, signal) {
+			return mgr.use(() => webFetch(mgr, params.url, params.render ?? "auto", signal));
 		},
 		renderCall(args, theme) {
 			let s = theme.fg("toolTitle", theme.bold("web_fetch ")) + theme.fg("accent", args.url ?? "");
@@ -823,7 +918,7 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_id, params, signal) {
 			const count = Math.min(20, Math.max(1, Math.round(params.count ?? 8)));
-			const outcome = await webSearch(mgr, params.query, count, signal);
+			const outcome = await mgr.use(() => webSearch(mgr, params.query, count, signal));
 			return {
 				content: [{ type: "text", text: formatResults(params.query, outcome) }],
 				details: {
@@ -873,12 +968,27 @@ export default function (pi: ExtensionAPI) {
 			submit: Type.Optional(Type.Boolean({ description: "type: press Enter after" })),
 			full: Type.Optional(Type.Boolean({ description: "snapshot/screenshot: whole page" })),
 		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			const cancelled = () => new Error("browser action cancelled");
+			if (signal?.aborted) throw cancelled();
+			// On abort, close the tab's context: pending Playwright calls fail at once and
+			// the next open starts fresh.
+			let onAbort = () => {};
+			const aborted = new Promise<never>((_, reject) => {
+				onAbort = () => {
+					void session.close();
+					reject(cancelled());
+				};
+			});
+			signal?.addEventListener("abort", onAbort, { once: true });
 			try {
-				return await browserAction(session, params, seesImages(ctx));
+				return await mgr.use(() => Promise.race([browserAction(session, params, seesImages(ctx), signal), aborted]));
 			} catch (e) {
+				if (signal?.aborted) throw cancelled();
 				if (e instanceof MissingDepsError || (e instanceof Error && e.message.startsWith("browser:"))) throw e;
 				throw new Error(`browser: ${params.action} failed: ${errText(e)}`);
+			} finally {
+				signal?.removeEventListener("abort", onAbort);
 			}
 		},
 		renderCall(args, theme) {

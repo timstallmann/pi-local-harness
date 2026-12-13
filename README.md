@@ -199,7 +199,8 @@ with three tools:
 
 - `web_fetch`: fetches a URL and returns readable markdown. It tries a plain
   HTTP fetch first and falls back to headless Chromium for pages that need
-  JavaScript. PDFs are converted with `pdftotext`.
+  JavaScript. PDFs are converted with `pdftotext`. Images and other files
+  are saved under `/tmp/pibox-web/`; the model opens images with `read`.
 - `web_search`: searches the web. With `BRAVE_API_KEY` set (optional; get a
   key for the [Brave Search API](https://brave.com/search/api/)) it uses
   Brave. Without a key it scrapes Bing in headless Chromium, which may break
@@ -207,7 +208,9 @@ with three tools:
   passed into the VM like the other keys when it is exported.
 - `browser`: an interactive headless Chromium (open, snapshot, click, type,
   select, press, scroll, back, find, text, screenshot, close). Elements get
-  numbered refs that the other actions use.
+  numbered refs that the other actions use. Screenshots go to vision models
+  inline; a full-page screenshot is saved whole, and only its top 2000px are
+  shown inline.
 
 The browser runs inside the VM, so it follows the network policy: internet
 yes, your Mac and LAN no. There is no persistent profile: cookies and logins
@@ -273,7 +276,11 @@ extension source. With an older image the tools report missing dependencies.
 ## Development
 
 ```bash
-shellcheck pibox image/pibox-entry test/integration.sh
+shellcheck pibox image/pibox-entry test/integration.sh test/typecheck.sh
+```
+
+```bash
+bash test/typecheck.sh   # strict tsc of agent-template/extensions; needs tsc and pi
 ```
 
 ```bash
@@ -289,4 +296,7 @@ folders for real. See [docs/testing-on-mac.md](docs/testing-on-mac.md).
 
 The bats tests fake `msb` and need no VM. `test/integration.sh` builds the
 image with Docker, then runs Pi in it against a fake LM Studio server, on
-Linux. Design notes are in [docs/](docs/).
+Linux; this includes a `web_fetch` through headless Chromium and
+`test/web-smoke.mjs` (offline checks of the web tools). Inside a pibox VM,
+which is the image, `PIBOX_TEST_LOCAL=1 bash test/integration.sh` runs the
+same checks without Docker. Design notes are in [docs/](docs/).

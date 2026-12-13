@@ -26,6 +26,8 @@ agent-template/agents/     # starter subagents (scout, planner, reviewer, worker
 agent-template/prompts/    # subagent workflow prompts (/implement, /scout-and-plan, /implement-and-review)
 test/pibox.bats            # dry-run tests of the launcher (fake msb)
 test/integration.sh        # docker-based test of image + agent template
+test/web-smoke.mjs         # offline checks of the web extension (runs in the image)
+test/typecheck.sh          # strict tsc of agent-template/extensions (test/tsconfig.extensions.json)
 README.md
 ```
 
@@ -176,7 +178,10 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
 
 ## Tests (runnable in a Linux CI box without KVM)
 
-- `shellcheck pibox image/pibox-entry test/integration.sh`
+- `shellcheck pibox image/pibox-entry test/integration.sh test/typecheck.sh`
+- `test/typecheck.sh` — strict `tsc --noEmit` of `agent-template/extensions/**/*.ts`
+  against the type declarations of pi at the image's `PI_VERSION` (CI installs
+  it with npm); the tsconfig lives in `test/` so `pibox update` never syncs it.
 - `bats test/` — fake `msb` on PATH (or `--dry-run`) asserts the constructed
   args: mounts, same-path agent dir, project mode on/off, env forwarding
   only for exported vars, protected cwds,
@@ -193,3 +198,15 @@ Set `PI_TELEMETRY=0`? only if verified to exist; otherwise skip.
   (worker agent), the child pi's request must carry the worker prompt and
   task, and the parent must print the child's reply. Last, checks that
   `/opt/pibox-web`, `pdftotext` and a headless Chromium launch work (offline).
+  Web tools: the first chat request must offer `web_fetch`, `web_search` and
+  `browser`; `pi -p run-web-test` gets a `web_fetch` `render: browser` call
+  for a page the stub serves, the tool result sent back must hold that page
+  as markdown (heading and link), and pi must exit 0 within 90s (Chromium must
+  not keep print mode alive). Then `test/web-smoke.mjs` runs in the image: it
+  loads the extension via jiti with pi's aliases and checks HTML to markdown,
+  `render: browser`, `normalizeUrl`, browser open/type/click on a local form,
+  stale refs, images from `web_fetch` saved to a file (never inline),
+  full-page screenshots (whole page on disk, top 1280x2000 inline), and no
+  tools when `/opt/pibox-web` is missing.
+  `PIBOX_TEST_LOCAL=1` runs all of this without Docker on a machine that is
+  the image (a pibox VM), with the stubs on 127.0.0.1.

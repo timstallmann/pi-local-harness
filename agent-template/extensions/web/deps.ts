@@ -27,10 +27,13 @@ let cached: WebDeps | undefined;
 
 export class MissingDepsError extends Error {}
 
+/** Cheap check (no requires) used at extension load. */
+export const depsInstalled = () => existsSync(path.join(WEB_DIR, "package.json"));
+
 export function deps(): WebDeps {
 	if (cached) return cached;
 	const pkg = path.join(WEB_DIR, "package.json");
-	if (!existsSync(pkg)) {
+	if (!depsInstalled()) {
 		throw new MissingDepsError(
 			`web tools: dependencies not found in ${WEB_DIR}. The pibox image is older than this extension; ` +
 				"ask the person to run 'pibox build' on their Mac. Until then, use curl via bash.",
